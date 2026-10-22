@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Recibo con línea de corte en zigzag, dividido en dos -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:pathData="M36,30 H72 V76 L66,72 L60,76 L54,72 L48,76 L42,72 L36,76 Z"
+        android:fillColor="#FFFFFF" />
+    <path
+        android:pathData="M43,42 H65 M43,50 H65 M43,58 H58"
+        android:strokeColor="#0F8A5F"
+        android:strokeWidth="3.5"
+        android:strokeLineCap="round"
+        android:fillColor="#00000000" />
+    <path
+        android:pathData="M54,24 V82"
+        android:strokeColor="#FFC94D"
+        android:strokeWidth="3"
+        android:strokeLineCap="round"
+        android:fillColor="#00000000" />
+</vector>

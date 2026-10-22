@@ -1,0 +1,66 @@
+import io.github.sebasgl1.divisorcuentas.core.*
+
+fun check(cond: Boolean, msg: String) { if (!cond) error("FALLÓ: $msg") else println("ok  $msg") }
+
+fun main() {
+    // ---- División ----
+    val people = listOf("Sebas", "Ana", "Juan")
+    val items = listOf(
+        Item(1, "Hamburguesa", 38000, setOf("Sebas")),
+        Item(2, "Pizza", 52000, setOf("Ana", "Juan")),
+        Item(3, "Nachos", 25000, setOf("Sebas", "Ana", "Juan")),
+        Item(4, "Limonada", 9000, setOf("Juan")),
+    )
+    val r = Splitter.split(SplitInput(people, items, TipMode.PERCENT, 10))
+    r.shares.forEach { println("   ${it.name}: consumo ${it.consumed} + propina ${it.tip} = ${it.total}") }
+    check(r.subtotal == 124000L, "subtotal 124.000")
+    check(r.tip == 12400L, "propina 10% = 12.400")
+    check(r.shares.sumOf { it.total } == r.billTotal, "lo que pagan todos suma exactamente el total")
+    check(r.shares.first { it.name == "Sebas" }.consumed == 38000L + 8334L, "Sebas: hamburguesa + 1/3 nachos (con el peso sobrante)")
+
+    val r2 = Splitter.split(SplitInput(people, items, TipMode.PERCENT, 10, roundTo = 1000))
+    check(r2.shares.all { it.total % 1000 == 0L }, "redondeo a miles")
+    check(r2.collected >= r2.billTotal, "con redondeo se recoge al menos el total")
+
+    val r3 = Splitter.split(SplitInput(people, items + Item(5, "Cerveza", 8000), TipMode.INCLUDED, tipIncluded = 13200))
+    check(r3.unassigned.size == 1, "detecta productos sin asignar")
+    check(r3.tip == 13200L, "propina incluida respetada")
+
+    // ---- Lector de cuentas ----
+    // Simula lo que entrega el reconocimiento de texto: nombre y precio a veces separados en la misma fila.
+    val lines = listOf(
+        TextLine("RESTAURANTE EL FOGÓN", 100, 10, 500, 40),
+        TextLine("NIT 900.123.456-7", 100, 50, 400, 75),
+        TextLine("Tel 3001234567", 100, 80, 400, 105),
+        TextLine("Mesa 12", 100, 110, 200, 135),
+        TextLine("2 HAMBURGUESA CLASICA", 40, 200, 380, 225),
+        TextLine("76.000", 450, 202, 560, 226),
+        TextLine("PIZZA MEDIANA", 40, 240, 300, 265),
+        TextLine("$52.000", 440, 241, 560, 266),
+        TextLine("1 LIMONADA DE COCO 9.000", 40, 280, 560, 305),
+        TextLine("NACHOS", 40, 320, 200, 345),
+        TextLine("25.000,00", 440, 321, 560, 346),
+        TextLine("SUBTOTAL", 40, 400, 200, 425), TextLine("162.000", 440, 401, 560, 426),
+        TextLine("IMPOCONSUMO 8%", 40, 440, 260, 465), TextLine("12.000", 440, 441, 560, 466),
+        TextLine("PROPINA VOLUNTARIA 10%", 40, 480, 330, 505), TextLine("16.200", 440, 481, 560, 506),
+        TextLine("TOTAL A PAGAR", 40, 520, 260, 545), TextLine("178.200", 440, 521, 560, 546),
+        TextLine("Fecha: 22/10/2026", 40, 600, 300, 625),
+    )
+    val rows = ReceiptParser.groupRows(lines)
+    rows.forEach { println("   fila: $it") }
+    val p = ReceiptParser.parse(lines)
+    p.items.forEach { println("   producto: ${it.quantity} × ${it.name} = ${it.price}") }
+    check(p.items.map { it.name } == listOf("Hamburguesa Clasica", "Pizza Mediana", "Limonada De Coco", "Nachos"), "lee los 4 productos y nada más")
+    check(p.items[0].quantity == 2 && p.items[0].price == 76000L, "cantidad 2 y precio 76.000")
+    check(p.items[3].price == 25000L, "\"25.000,00\" se lee como 25.000")
+    check(p.tip == 16200L, "detecta la propina incluida")
+    check(p.total == 178200L, "detecta el total impreso")
+    check(p.taxesAdded == null, "impoconsumo ya incluido en los precios: no se cobra dos veces")
+
+    // Cuenta donde el impoconsumo se suma aparte: 100.000 + 8.000 + 10.000 = 118.000
+    val p2 = ReceiptParser.parseRows(listOf("2 CERVEZA 20.000", "BANDEJA PAISA 80.000", "IMPOCONSUMO 8% 8.000", "PROPINA 10.000", "TOTAL 118.000"))
+    check(p2.taxesAdded == 8000L, "impoconsumo aparte: se detecta para repartirlo")
+    val r4 = Splitter.split(SplitInput(listOf("A", "B"), listOf(Item(1, "Cerveza", 20000, setOf("A")), Item(2, "Bandeja", 80000, setOf("B"))),
+        TipMode.INCLUDED, tipIncluded = 10000, taxesAdded = 8000))
+    check(r4.shares.sumOf { it.total } == 118000L, "con impuesto aparte, entre todos pagan exactamente 118.000")
+}

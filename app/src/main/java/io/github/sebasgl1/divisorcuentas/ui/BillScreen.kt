@@ -1,0 +1,421 @@
+package io.github.sebasgl1.divisorcuentas.ui
+
+import android.content.Intent
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import io.github.sebasgl1.divisorcuentas.core.Item
+import io.github.sebasgl1.divisorcuentas.core.ParsedReceipt
+import io.github.sebasgl1.divisorcuentas.core.SplitInput
+import io.github.sebasgl1.divisorcuentas.core.SplitResult
+import io.github.sebasgl1.divisorcuentas.core.Splitter
+import io.github.sebasgl1.divisorcuentas.core.TipMode
+import io.github.sebasgl1.divisorcuentas.data.AppData
+import io.github.sebasgl1.divisorcuentas.data.Store
+import io.github.sebasgl1.divisorcuentas.data.pesos
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+
+/** Cuenta en edición. Vive en memoria hasta que se guarda en un grupo. */
+class Draft(val groupId: String?, title: String, people: List<String>) {
+    var title by mutableStateOf(title)
+    val people = mutableStateListOf<String>().apply { addAll(people) }
+    val items = mutableStateListOf<Item>()
+    var tipMode by mutableStateOf(TipMode.PERCENT)
+    var tipPercent by mutableStateOf(10)
+    var tipIncluded by mutableStateOf(0L)
+    var taxesAdded by mutableStateOf(0L)
+    var roundTo by mutableStateOf(0L)
+    var payer by mutableStateOf(people.firstOrNull() ?: "")
+    private var nextId = 1L
+
+    fun newId() = nextId++
+
+    fun input() = SplitInput(people.toList(), items.toList(), tipMode, tipPercent, tipIncluded, roundTo, taxesAdded)
+
+    fun applyScan(r: ParsedReceipt) {
+        r.items.forEach { p ->
+            val name = if (p.quantity > 1) "${p.quantity} × ${p.name}" else p.name
+            items += Item(newId(), name, p.price)
+        }
+        r.tip?.let { tipMode = TipMode.INCLUDED; tipIncluded = it }
+        r.taxesAdded?.let { taxesAdded = it }
+    }
+
+    fun toggle(itemId: Long, person: String) {
+        val i = items.indexOfFirst { it.id == itemId }
+        if (i < 0) return
+        val it = items[i]
+        items[i] = it.copy(people = if (person in it.people) it.people - person else it.people + person)
+    }
+
+    fun toggleAll(itemId: Long) {
+        val i = items.indexOfFirst { it.id == itemId }
+        if (i < 0) return
+        val it = items[i]
+        items[i] = it.copy(people = if (it.people.containsAll(people)) emptySet() else people.toSet())
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun BillScreen(draft: Draft, data: AppData, onBack: () -> Unit, onSaved: (String) -> Unit) {
+    val context = LocalContext.current
+    var busy by remember { mutableStateOf(false) }
+    var message by remember { mutableStateOf<String?>(null) }
+    var pendingScan by remember { mutableStateOf<(() -> Unit)?>(null) }
+    var editItem by remember { mutableStateOf<Item?>(null) }
+    var addPerson by remember { mutableStateOf(false) }
+    var saveAsGroup by remember { mutableStateOf(false) }
+    val photoUri = remember { Scanner.photoUri(context) }
+
+    fun handle(uri: Uri) {
+        busy = true
+        message = null
+        Scanner.read(context, uri, onResult = { r ->
+            busy = false
+            if (r.items.isEmpty()) {
+                message = "No encontré productos en la foto. Prueba con más luz y la cuenta derecha, o agrégalos a mano."
+            } else {
+                Store.countScan()
+                draft.applyScan(r)
+                message = "Leí ${r.items.size} productos. Revisa que estén bien antes de asignarlos."
+            }
+        }, onError = { busy = false; message = it })
+    }
+
+    val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok -> if (ok) handle(photoUri) }
+    val gallery = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri -> uri?.let { handle(it) } }
+
+    fun gated(action: () -> Unit) {
+        if (Store.freeScanAvailable()) action() else pendingScan = action
+    }
+
+    val result = Splitter.split(draft.input())
+
+    Column(
+        Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .systemBarsPadding()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        TextButton(onClick = onBack) { Text("‹  Volver") }
+        OutlinedTextField(
+            value = draft.title, onValueChange = { draft.title = it },
+            label = { Text("Nombre de la cuenta") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+        )
+
+        Label("Quiénes están")
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            draft.people.forEach { p -> FilterChip(selected = true, onClick = {}, label = { Text(p) }) }
+            OutlinedButton(onClick = { addPerson = true }) { Text("+ Persona") }
+        }
+
+        Label("Productos")
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = { gated { camera.launch(photoUri) } }) { Text("Foto a la cuenta") }
+            OutlinedButton(onClick = { gated { gallery.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) } }) { Text("Desde galería") }
+            OutlinedButton(onClick = { editItem = Item(0, "", 0) }) { Text("A mano") }
+        }
+        if (busy) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            CircularProgressIndicator(Modifier.height(20.dp)); Text("Leyendo la cuenta…")
+        }
+        message?.let { Text(it, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+
+        draft.items.forEach { item ->
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(Modifier.fillMaxWidth().clickable { editItem = item }, verticalAlignment = Alignment.CenterVertically) {
+                        Text(item.name, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                        Text(pesos(item.price), fontWeight = FontWeight.SemiBold)
+                    }
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        FilterChip(
+                            selected = item.people.isNotEmpty() && item.people.containsAll(draft.people),
+                            onClick = { draft.toggleAll(item.id) }, label = { Text("Todos") },
+                        )
+                        draft.people.forEach { p ->
+                            FilterChip(selected = p in item.people, onClick = { draft.toggle(item.id, p) }, label = { Text(p) })
+                        }
+                    }
+                }
+            }
+        }
+        if (result.unassigned.isNotEmpty()) {
+            Text(
+                "Falta asignar: ${result.unassigned.joinToString { it.name }}",
+                color = MaterialTheme.colorScheme.error, fontSize = 13.sp,
+            )
+        }
+
+        Label("Propina")
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(selected = draft.tipMode == TipMode.PERCENT, onClick = { draft.tipMode = TipMode.PERCENT }, label = { Text("Agregar %") })
+            FilterChip(selected = draft.tipMode == TipMode.INCLUDED, onClick = { draft.tipMode = TipMode.INCLUDED }, label = { Text("Ya viene en la cuenta") })
+        }
+        if (draft.tipMode == TipMode.PERCENT) {
+            Text("${draft.tipPercent}% = ${pesos(result.tip)}")
+            Slider(
+                value = draft.tipPercent.toFloat(), onValueChange = { draft.tipPercent = it.toInt() },
+                valueRange = 0f..20f, steps = 19,
+            )
+        } else {
+            MoneyField("Valor de la propina", draft.tipIncluded) { draft.tipIncluded = it }
+        }
+        if (draft.taxesAdded > 0) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Impuestos cobrados aparte: ${pesos(draft.taxesAdded)}", fontSize = 14.sp, modifier = Modifier.weight(1f))
+                TextButton(onClick = { draft.taxesAdded = 0 }) { Text("Quitar") }
+            }
+        }
+
+        Label("Redondear lo que paga cada uno")
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf(0L to "Exacto", 100L to "A $100", 1000L to "A $1.000").forEach { (v, l) ->
+                FilterChip(selected = draft.roundTo == v, onClick = { draft.roundTo = v }, label = { Text(l) })
+            }
+        }
+
+        Label("Quién pagó")
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            draft.people.forEach { p -> FilterChip(selected = draft.payer == p, onClick = { draft.payer = p }, label = { Text(p) }) }
+        }
+
+        ResultCard(result)
+
+        Button(
+            onClick = { share(context, draft, result, data.settings.payKey) },
+            enabled = draft.items.isNotEmpty() && result.unassigned.isEmpty(),
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+        ) { Text("Compartir por WhatsApp", fontWeight = FontWeight.Bold) }
+        OutlinedButton(
+            onClick = {
+                if (draft.groupId != null) {
+                    save(draft, draft.groupId, result); onSaved(draft.groupId)
+                } else saveAsGroup = true
+            },
+            enabled = draft.items.isNotEmpty() && result.unassigned.isEmpty(),
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+        ) { Text(if (draft.groupId != null) "Guardar en el grupo" else "Guardar como grupo") }
+
+        AdBanner()
+        Spacer(Modifier.height(8.dp))
+    }
+
+    pendingScan?.let { action ->
+        AlertDialog(
+            onDismissRequest = { pendingScan = null },
+            title = { Text("Ya usaste el escaneo gratis de hoy") },
+            text = { Text("Mira un video corto para escanear otra cuenta, o agrega los productos a mano sin costo.") },
+            // TODO(anuncios): mostrar el video con recompensa y solo al terminarlo ejecutar `action`.
+            confirmButton = { TextButton(onClick = { pendingScan = null; action() }) { Text("Ver video") } },
+            dismissButton = { TextButton(onClick = { pendingScan = null; editItem = Item(0, "", 0) }) { Text("Agregar a mano") } },
+        )
+    }
+    editItem?.let { item ->
+        ItemDialog(
+            item = item,
+            onDismiss = { editItem = null },
+            onDelete = if (item.id != 0L) ({ draft.items.removeAll { it.id == item.id }; editItem = null }) else null,
+        ) { name, price ->
+            if (item.id == 0L) draft.items += Item(draft.newId(), name, price)
+            else {
+                val i = draft.items.indexOfFirst { it.id == item.id }
+                if (i >= 0) draft.items[i] = draft.items[i].copy(name = name, price = price)
+            }
+            editItem = null
+        }
+    }
+    if (addPerson) TextDialog("Nueva persona", "Nombre", onDismiss = { addPerson = false }) { name ->
+        if (name !in draft.people) draft.people += name
+        if (draft.payer.isEmpty()) draft.payer = name
+        addPerson = false
+    }
+    if (saveAsGroup) TextDialog("Guardar como grupo", "Nombre del grupo", onDismiss = { saveAsGroup = false }) { name ->
+        val gid = Store.saveGroup(null, name, draft.people.toList())
+        save(draft, gid, result)
+        saveAsGroup = false
+        onSaved(gid)
+    }
+}
+
+private fun save(draft: Draft, groupId: String, result: SplitResult) {
+    Store.saveBill(
+        groupId = groupId,
+        title = draft.title.ifBlank { "Cuenta" },
+        payer = draft.payer,
+        total = result.collected,
+        shares = result.shares.associate { it.name to it.total },
+    )
+}
+
+private fun share(context: android.content.Context, draft: Draft, r: SplitResult, payKey: String) {
+    val day = LocalDate.now().format(DateTimeFormatter.ofPattern("d MMM", Locale("es", "CO")))
+    val text = buildString {
+        appendLine("🧾 ${draft.title.ifBlank { "Cuenta" }} ($day)")
+        append("Total: ${pesos(r.billTotal)}")
+        if (r.tip > 0) append(" (incluye propina ${pesos(r.tip)})")
+        appendLine()
+        appendLine()
+        r.shares.forEach { s -> appendLine("${s.name}: ${pesos(s.total)}") }
+        appendLine()
+        append("Pagó ${draft.payer}.")
+        if (payKey.isNotBlank()) append(" Llave para pagarle: $payKey")
+        appendLine()
+        append("Hecho con Divisor de Cuentas")
+    }
+    val send = Intent(Intent.ACTION_SEND).apply {
+        type = "text/plain"
+        putExtra(Intent.EXTRA_TEXT, text)
+    }
+    context.startActivity(Intent.createChooser(send, "Compartir cuenta"))
+}
+
+@Composable
+private fun ResultCard(r: SplitResult) {
+    Card(
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
+        shape = RoundedCornerShape(16.dp),
+    ) {
+        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Cada uno paga", fontWeight = FontWeight.Bold, fontSize = 18.sp, color = MaterialTheme.colorScheme.onSecondaryContainer)
+            r.shares.forEach { s ->
+                Row {
+                    Column(Modifier.weight(1f)) {
+                        Text(s.name, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSecondaryContainer)
+                        val extra = listOfNotNull(
+                            "consumo ${pesos(s.consumed)}",
+                            if (s.tip > 0) "propina ${pesos(s.tip)}" else null,
+                            if (s.taxes > 0) "impuestos ${pesos(s.taxes)}" else null,
+                        ).joinToString(" · ")
+                        Text(extra, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.75f))
+                    }
+                    Text(pesos(s.total), fontWeight = FontWeight.Bold, fontSize = 18.sp, color = MaterialTheme.colorScheme.onSecondaryContainer)
+                }
+            }
+            HorizontalDivider(color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.2f))
+            Row {
+                Text("Total de la cuenta", modifier = Modifier.weight(1f), color = MaterialTheme.colorScheme.onSecondaryContainer)
+                Text(pesos(r.billTotal), fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSecondaryContainer)
+            }
+            if (r.collected > r.billTotal) {
+                Text(
+                    "Con el redondeo se recogen ${pesos(r.collected - r.billTotal)} de más.",
+                    fontSize = 12.sp, color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.75f),
+                )
+            }
+        }
+    }
+}
+
+// ---------------- Piezas compartidas ----------------
+
+@Composable
+fun Label(text: String) {
+    Text(text.uppercase(), fontSize = 12.sp, letterSpacing = 1.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+}
+
+/** Lugar del banner: abajo, nunca encima de la lista ni del resultado. */
+@Composable
+fun AdBanner() {
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .height(50.dp)
+            .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(8.dp)),
+        contentAlignment = Alignment.Center,
+    ) { Text("Anuncio", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+}
+
+@Composable
+private fun MoneyField(label: String, value: Long, onChange: (Long) -> Unit) {
+    OutlinedTextField(
+        value = if (value == 0L) "" else value.toString(),
+        onValueChange = { t -> onChange(t.filter(Char::isDigit).take(10).toLongOrNull() ?: 0L) },
+        label = { Text(label) }, singleLine = true,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+        modifier = Modifier.fillMaxWidth(),
+    )
+}
+
+@Composable
+private fun ItemDialog(item: Item, onDismiss: () -> Unit, onDelete: (() -> Unit)?, onSave: (String, Long) -> Unit) {
+    var name by remember { mutableStateOf(item.name) }
+    var price by remember { mutableStateOf(item.price) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (item.id == 0L) "Agregar producto" else "Editar producto") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Producto") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                MoneyField("Precio", price) { price = it }
+                onDelete?.let { del -> TextButton(onClick = del) { Text("Eliminar producto", color = MaterialTheme.colorScheme.error) } }
+            }
+        },
+        confirmButton = { TextButton(enabled = name.isNotBlank() && price > 0, onClick = { onSave(name.trim(), price) }) { Text("Guardar") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } },
+    )
+}
+
+@Composable
+fun TextDialog(title: String, label: String, initial: String = "", onDismiss: () -> Unit, onSave: (String) -> Unit) {
+    var value by remember { mutableStateOf(initial) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = { OutlinedTextField(value = value, onValueChange = { value = it }, label = { Text(label) }, singleLine = true, modifier = Modifier.fillMaxWidth()) },
+        confirmButton = { TextButton(enabled = value.isNotBlank(), onClick = { onSave(value.trim()) }) { Text("Guardar") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } },
+    )
+}

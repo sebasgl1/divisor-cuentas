@@ -1,0 +1,119 @@
+package io.github.sebasgl1.divisorcuentas.data
+
+import android.content.Context
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import java.io.File
+import java.text.NumberFormat
+import java.time.LocalDate
+import java.util.Locale
+import java.util.UUID
+
+@Serializable
+data class Group(val id: String, val name: String, val members: List<String>)
+
+@Serializable
+data class SavedBill(
+    val id: String,
+    val groupId: String,
+    val title: String,
+    val date: String,
+    val payer: String,
+    val total: Long,
+    val shares: Map<String, Long>,
+    val settled: Boolean = false,
+)
+
+@Serializable
+data class Settings(
+    val payKey: String = "",        // llave Bre-B, Nequi o cuenta para cobrar
+    val scanDay: String? = null,    // día del último escaneo
+    val scansUsed: Int = 0,         // escaneos usados ese día
+)
+
+@Serializable
+data class AppData(
+    val groups: List<Group> = emptyList(),
+    val bills: List<SavedBill> = emptyList(),
+    val settings: Settings = Settings(),
+)
+
+/** Saldo de cada persona en un grupo: positivo = le deben, negativo = debe. */
+fun AppData.balances(groupId: String): Map<String, Long> {
+    val group = groups.firstOrNull { it.id == groupId } ?: return emptyMap()
+    val net = linkedMapOf<String, Long>()
+    group.members.forEach { net[it] = 0L }
+    bills.filter { it.groupId == groupId && !it.settled }.forEach { b ->
+        net[b.payer] = (net[b.payer] ?: 0L) + b.total
+        b.shares.forEach { (p, v) -> net[p] = (net[p] ?: 0L) - v }
+    }
+    return net
+}
+
+private val colombia = Locale("es", "CO")
+fun pesos(n: Long): String = "$" + NumberFormat.getIntegerInstance(colombia).format(n)
+
+object Store {
+    const val FREE_SCANS_PER_DAY = 1
+
+    private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+    private val _data = MutableStateFlow(AppData())
+    val data: StateFlow<AppData> = _data
+    private var file: File? = null
+
+    @Synchronized
+    fun init(context: Context) {
+        if (file != null) return
+        val f = File(context.filesDir, "divisor.json")
+        file = f
+        _data.value = try {
+            if (f.exists()) json.decodeFromString(AppData.serializer(), f.readText()) else AppData()
+        } catch (e: Exception) {
+            AppData()
+        }
+    }
+
+    @Synchronized
+    private fun update(transform: (AppData) -> AppData) {
+        val next = transform(_data.value)
+        _data.value = next
+        file?.writeText(json.encodeToString(AppData.serializer(), next))
+    }
+
+    fun saveGroup(id: String?, name: String, members: List<String>): String {
+        val gid = id ?: UUID.randomUUID().toString()
+        update { d ->
+            val g = Group(gid, name, members)
+            d.copy(groups = if (d.groups.any { it.id == gid }) d.groups.map { if (it.id == gid) g else it } else d.groups + g)
+        }
+        return gid
+    }
+
+    fun deleteGroup(id: String) = update { d ->
+        d.copy(groups = d.groups.filter { it.id != id }, bills = d.bills.filter { it.groupId != id })
+    }
+
+    fun saveBill(groupId: String, title: String, payer: String, total: Long, shares: Map<String, Long>) = update { d ->
+        d.copy(bills = d.bills + SavedBill(UUID.randomUUID().toString(), groupId, title, LocalDate.now().toString(), payer, total, shares))
+    }
+
+    fun settleGroup(groupId: String) = update { d ->
+        d.copy(bills = d.bills.map { if (it.groupId == groupId) it.copy(settled = true) else it })
+    }
+
+    fun setPayKey(key: String) = update { d -> d.copy(settings = d.settings.copy(payKey = key.trim())) }
+
+    fun freeScanAvailable(): Boolean {
+        val s = _data.value.settings
+        return s.scanDay != LocalDate.now().toString() || s.scansUsed < FREE_SCANS_PER_DAY
+    }
+
+    /** Solo se cuenta cuando el escaneo funcionó (si falla, no gasta el escaneo del día). */
+    fun countScan() = update { d ->
+        val today = LocalDate.now().toString()
+        val used = if (d.settings.scanDay == today) d.settings.scansUsed + 1 else 1
+        d.copy(settings = d.settings.copy(scanDay = today, scansUsed = used))
+    }
+}
