@@ -30,6 +30,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
@@ -58,6 +59,7 @@ import io.github.sebasgl1.divisorcuentas.core.SplitResult
 import io.github.sebasgl1.divisorcuentas.core.Splitter
 import io.github.sebasgl1.divisorcuentas.core.TipMode
 import io.github.sebasgl1.divisorcuentas.data.AppData
+import io.github.sebasgl1.divisorcuentas.data.Group
 import io.github.sebasgl1.divisorcuentas.data.Store
 import io.github.sebasgl1.divisorcuentas.data.pesos
 import java.time.LocalDate
@@ -65,8 +67,11 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 /** Cuenta en edición. Vive en memoria hasta que se guarda en un grupo. */
-class Draft(val groupId: String?, title: String, people: List<String>) {
+class Draft(groupId: String?, title: String, people: List<String>) {
+    var groupId by mutableStateOf(groupId)
     var title by mutableStateOf(title)
+    var photo by mutableStateOf<Uri?>(null)   // última foto escaneada, para revisarla
+    var photoVersion by mutableStateOf(0)     // cambia con cada foto nueva (la cámara reusa el archivo)
     val people = mutableStateListOf<String>().apply { addAll(people) }
     val items = mutableStateListOf<Item>()
     var tipMode by mutableStateOf(TipMode.PERCENT)
@@ -103,9 +108,30 @@ class Draft(val groupId: String?, title: String, people: List<String>) {
         val it = items[i]
         items[i] = it.copy(people = if (it.people.containsAll(people)) emptySet() else people.toSet())
     }
+
+    /** Carga las personas de un grupo; conserva a los invitados que ya se habían agregado (menos "Yo"). */
+    fun loadGroup(group: Group) {
+        groupId = group.id
+        val guests = people.filter { it != "Yo" && it !in group.members }
+        people.clear()
+        people.addAll(group.members + guests)
+        cleanUp()
+        if (title.isBlank()) title = group.name
+    }
+
+    fun removePerson(name: String) {
+        if (people.size <= 1) return
+        people.remove(name)
+        cleanUp()
+    }
+
+    private fun cleanUp() {
+        for (i in items.indices) items[i] = items[i].copy(people = items[i].people.filter { it in people }.toSet())
+        if (payer !in people) payer = people.firstOrNull() ?: ""
+    }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun BillScreen(draft: Draft, data: AppData, onBack: () -> Unit, onSaved: (String) -> Unit) {
     val context = LocalContext.current
@@ -117,9 +143,14 @@ fun BillScreen(draft: Draft, data: AppData, onBack: () -> Unit, onSaved: (String
     var saveAsGroup by remember { mutableStateOf(false) }
     val photoUri = remember { Scanner.photoUri(context) }
 
+    var showPhoto by remember { mutableStateOf(false) }
+    var removeName by remember { mutableStateOf<String?>(null) }
+
     fun handle(uri: Uri) {
         busy = true
         message = null
+        draft.photo = uri
+        draft.photoVersion++
         Scanner.read(context, uri, onResult = { r ->
             busy = false
             if (r.items.isEmpty()) {
@@ -156,9 +187,24 @@ fun BillScreen(draft: Draft, data: AppData, onBack: () -> Unit, onSaved: (String
             label = { Text("Nombre de la cuenta") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
         )
 
+        if (data.groups.isNotEmpty()) {
+            Label("Cargar un grupo")
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                data.groups.forEach { g ->
+                    FilterChip(selected = draft.groupId == g.id, onClick = { draft.loadGroup(g) }, label = { Text(g.name) })
+                }
+            }
+        }
+
         Label("Quiénes están")
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            draft.people.forEach { p -> FilterChip(selected = true, onClick = {}, label = { Text(p) }) }
+            draft.people.forEach { p ->
+                FilterChip(
+                    selected = true,
+                    onClick = { if (draft.people.size > 1) removeName = p },
+                    label = { Text(if (draft.people.size > 1) "$p  ×" else p) },
+                )
+            }
             OutlinedButton(onClick = { addPerson = true }) { Text("+ Persona") }
         }
 
@@ -172,6 +218,9 @@ fun BillScreen(draft: Draft, data: AppData, onBack: () -> Unit, onSaved: (String
             CircularProgressIndicator(Modifier.height(20.dp)); Text("Leyendo la cuenta…")
         }
         message?.let { Text(it, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        if (draft.photo != null && !busy) {
+            OutlinedButton(onClick = { showPhoto = true }, modifier = Modifier.fillMaxWidth()) { Text("Ver la foto de la cuenta") }
+        }
 
         draft.items.forEach { item ->
             Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
@@ -205,11 +254,30 @@ fun BillScreen(draft: Draft, data: AppData, onBack: () -> Unit, onSaved: (String
             FilterChip(selected = draft.tipMode == TipMode.INCLUDED, onClick = { draft.tipMode = TipMode.INCLUDED }, label = { Text("Ya viene en la cuenta") })
         }
         if (draft.tipMode == TipMode.PERCENT) {
-            Text("${draft.tipPercent}% = ${pesos(result.tip)}")
+            Row(verticalAlignment = Alignment.Bottom) {
+                Text("${draft.tipPercent}%", fontSize = 32.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                Text("  = ${pesos(result.tip)} de propina", fontSize = 15.sp, modifier = Modifier.padding(bottom = 6.dp))
+            }
             Slider(
-                value = draft.tipPercent.toFloat(), onValueChange = { draft.tipPercent = it.toInt() },
-                valueRange = 0f..20f, steps = 19,
+                value = draft.tipPercent.toFloat(),
+                onValueChange = { draft.tipPercent = Math.round(it) },
+                valueRange = 0f..20f,
+                steps = 19,
+                thumb = {
+                    Box(
+                        Modifier
+                            .background(MaterialTheme.colorScheme.primary, RoundedCornerShape(50))
+                            .padding(horizontal = 10.dp, vertical = 4.dp),
+                    ) {
+                        Text("${draft.tipPercent}%", color = MaterialTheme.colorScheme.onPrimary, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                    }
+                },
             )
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(0, 5, 10, 15, 20).forEach { v ->
+                    FilterChip(selected = draft.tipPercent == v, onClick = { draft.tipPercent = v }, label = { Text("$v%") })
+                }
+            }
         } else {
             MoneyField("Valor de la propina", draft.tipIncluded) { draft.tipIncluded = it }
         }
@@ -241,8 +309,9 @@ fun BillScreen(draft: Draft, data: AppData, onBack: () -> Unit, onSaved: (String
         ) { Text("Compartir por WhatsApp", fontWeight = FontWeight.Bold) }
         OutlinedButton(
             onClick = {
-                if (draft.groupId != null) {
-                    save(draft, draft.groupId, result); onSaved(draft.groupId)
+                val gid = draft.groupId
+                if (gid != null) {
+                    save(draft, gid, result); onSaved(gid)
                 } else saveAsGroup = true
             },
             enabled = draft.items.isNotEmpty() && result.unassigned.isEmpty(),
@@ -253,6 +322,16 @@ fun BillScreen(draft: Draft, data: AppData, onBack: () -> Unit, onSaved: (String
         Spacer(Modifier.height(8.dp))
     }
 
+    if (showPhoto) draft.photo?.let { PhotoViewer(it, draft.photoVersion, onClose = { showPhoto = false }) }
+    removeName?.let { name ->
+        AlertDialog(
+            onDismissRequest = { removeName = null },
+            title = { Text("¿Quitar a $name de esta cuenta?") },
+            text = { Text("Se le desmarcan los productos que tenía.") },
+            confirmButton = { TextButton(onClick = { draft.removePerson(name); removeName = null }) { Text("Quitar") } },
+            dismissButton = { TextButton(onClick = { removeName = null }) { Text("Cancelar") } },
+        )
+    }
     pendingScan?.let { action ->
         AlertDialog(
             onDismissRequest = { pendingScan = null },
