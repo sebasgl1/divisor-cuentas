@@ -19,7 +19,8 @@ App Android para dividir la cuenta entre amigos: foto a la cuenta, cada quien ma
 `coretest/Main.kt` prueba la división y el lector de cuentas y los saldos con abonos (28 casos).
 
 ## Cómo obtener el APK
-Cada push a `main` compila la app en GitHub Actions. En **Actions**, abre la última ejecución y descarga `divisor-cuentas-debug`.
+Cada push a `main` compila la app en GitHub Actions y la publica como versión descargable.
+Enlace directo a la última versión: https://github.com/sebasgl1/divisor-cuentas/releases/latest/download/divisor-cuentas.apk
 
 ## Pendiente
 - Anuncios reales con AdMob (plan aprobado, sin implementar):

@@ -5,6 +5,9 @@ on:
     branches: [main]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -27,3 +30,18 @@ jobs:
         with:
           name: divisor-cuentas-debug
           path: app/build/outputs/apk/debug/app-debug.apk
+
+      # Publica el APK como versión descargable: enlace directo y fijo a la última versión.
+      - name: Preparar APK para descargar
+        run: |
+          VERSION=$(grep -oP 'versionName = "\K[^"]+' app/build.gradle.kts)
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          cp app/build/outputs/apk/debug/app-debug.apk divisor-cuentas.apk
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ env.VERSION }}
+          name: Divisor de Cuentas ${{ env.VERSION }}
+          target_commitish: ${{ github.sha }}
+          files: divisor-cuentas.apk
+          make_latest: true
