@@ -26,7 +26,7 @@ App Android para dividir la cuenta entre amigos: foto a la cuenta, cada quien ma
   "sin anuncios por 24 horas" a cambio de un video; aviso de consentimiento de Google (UMP). Nada de anuncios al abrir la app.
 
 ## Pruebas de la lógica
-`coretest/Main.kt` prueba la división, el lector de cuentas, los saldos con abonos y préstamos y las partes desiguales, las reglas de anuncios el mensaje de cobro y los medios de pago (45 casos).
+`coretest/Main.kt` prueba la división, el lector de cuentas, los saldos con abonos y préstamos y las partes desiguales, las reglas de anuncios el mensaje de cobro y los medios de pago (52 casos, incluida una factura real con impoconsumo aparte).
 
 ## Cómo obtener el APK
 Cada push a `main` compila la app en GitHub Actions y la publica como versión descargable.

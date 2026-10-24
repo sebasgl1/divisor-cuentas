@@ -24,8 +24,10 @@ object ReceiptParser {
 
     private val priceAtEnd = Regex("""\$?\s*(?<![\d.,])(\d{1,3}(?:[.,]\d{3})+|\d{3,7})(?:[.,]\d{2})?\s*$""")
     private val qtyAtStart = Regex("""^(\d{1,2})\s*(?:[xX*]\s*)?(?=[A-Za-zÁÉÍÓÚÑáéíóúñ])""")
+    // Algunas cuentas numeran las filas: "2  1 MANGO BICHE" = fila 2, cantidad 1.
+    private val rowAndQty = Regex("""^(\d{1,3})\s+(\d{1,2})\s+(?=[A-Za-zÁÉÍÓÚÑáéíóúñ])""")
 
-    private val tipWords = listOf("propina", "servicio voluntario", "servicio")
+    private val tipWords = listOf("propina", "servicio voluntario", "valor servicio", "servicio")
     private val totalWords = listOf("total a pagar", "total")
     private val taxWords = listOf("impoconsumo", "iva", "impuesto", "inc ")
     private val skipWords = listOf(
@@ -54,7 +56,10 @@ object ReceiptParser {
         val items = mutableListOf<ParsedItem>()
         var tip: Long? = null
         var total: Long? = null
-        var taxes = 0L
+        var subtotal: Long? = null
+        var subtotalWithTax: Long? = null
+        val taxValues = mutableListOf<Long>()
+        var itemsDone = false // después del subtotal/total ya no hay productos (abajo vienen impuestos, pagos, etc.)
 
         for (raw in rows) {
             val row = raw.replace(Regex("\\s+"), " ").trim()
@@ -62,28 +67,48 @@ object ReceiptParser {
             val price = toPesos(m.groupValues[1]) ?: continue
             var name = row.substring(0, m.range.first).trim().trimEnd('$', ':', '.', '-').trim()
             val lower = name.lowercase()
+            val isSubtotal = lower.startsWith("subtotal") || lower.startsWith("sub total")
+            val isTotal = !isSubtotal && totalWords.any { lower.startsWith(it) }
 
             when {
-                tipWords.any { lower.contains(it) } -> { tip = price; continue }
-                totalWords.any { lower.startsWith(it) } && !lower.startsWith("subtotal") -> { total = price; continue }
-                taxWords.any { "$lower ".contains(it) } -> { taxes += price; continue }
+                // "Subtotal con impuesto": sirve para saber cuánto fue el impuesto.
+                isSubtotal && taxWords.any { "$lower ".contains(it) } -> { subtotalWithTax = price; itemsDone = true; continue }
+                isSubtotal -> { subtotal = price; itemsDone = true; continue }
+                // "Total items 18", "Total con servicio", "Total a pagar": el total es el último que aparezca con valor de plata.
+                isTotal -> { if (price >= 500) total = price; itemsDone = true; continue }
+                tipWords.any { lower.contains(it) } -> { tip = price; itemsDone = true; continue }
+                taxWords.any { "$lower ".contains(it) } -> { taxValues += price; itemsDone = true; continue }
                 skipWords.any { lower.contains(it) } -> continue
             }
+            if (itemsDone) continue
             if (name.count { it.isLetter() } < 2) continue
             if (price < 500) continue // ruido: códigos o cantidades sueltas
 
             var qty = 1
-            qtyAtStart.find(name)?.let { q ->
+            val numbered = rowAndQty.find(name)
+            if (numbered != null) {
+                qty = numbered.groupValues[2].toInt().coerceAtLeast(1)
+                name = name.substring(numbered.range.last + 1).trim()
+            } else qtyAtStart.find(name)?.let { q ->
                 qty = q.groupValues[1].toInt().coerceAtLeast(1)
                 name = name.substring(q.range.last + 1).trim()
             }
             items += ParsedItem(cleanName(name), qty, price)
         }
+
         // Los impuestos a veces vienen incluidos en el precio y otras se suman aparte.
-        // Se decide comparando con el total impreso: solo se cobran aparte si así cuadra.
-        val sum = items.sumOf { it.price } + (tip ?: 0)
-        val added = total?.let { t -> taxes > 0 && close(sum + taxes, t) && !close(sum, t) } == true
-        return ParsedReceipt(items, tip, total, if (added) taxes else null)
+        // Se decide con lo que imprime la cuenta: solo se cobran aparte si así cuadra con el total.
+        val sum = items.sumOf { it.price }
+        val t = tip ?: 0L
+        val candidates = buildList {
+            val st = subtotal ?: sum
+            subtotalWithTax?.let { add(it - st) }
+            addAll(taxValues)
+            if (taxValues.size > 1) add(taxValues.sum())
+        }.filter { it > 0 }.distinct()
+        val added = total?.let { tot -> if (close(sum + t, tot)) null else candidates.firstOrNull { close(sum + t + it, tot) } }
+            ?: subtotalWithTax?.let { swt -> candidates.firstOrNull { close(sum + it, swt) && !close(sum, swt) } }
+        return ParsedReceipt(items, tip, total, added)
     }
 
     private fun close(a: Long, b: Long) = kotlin.math.abs(a - b) <= maxOf(100L, b / 100)

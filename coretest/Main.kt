@@ -138,4 +138,29 @@ fun main() {
     val dos = Reminder.text("Adri", 5000, "Sebas", "G", emptyList(), 0, listOf("Nequi: 300", "Llave Bre-B: @s"), true, { "$" + it })
     println(dos.prependIndent("   "))
     check(dos.contains("• Nequi: 300") && dos.contains("• Llave Bre-B: @s") && dos.contains("Código QR adjunto"), "varios medios de pago y el QR en el mensaje")
+
+    // ---- Factura real de prueba (oct 2026): precios sin impuesto, impoconsumo aparte, propina sobre el subtotal ----
+    val factura = listOf(
+        "112F-156668", "Vendedor : HERNANDEZ LOPEZ CARLOS MARIO", "Cliente Pos:FINAL CONSUMIDOR", "CC o Nit:222222222222", "NUMERO MESA: M20",
+        "CANT DESCRIPCION NETO",
+        "1 2 CORTESIA PAN 0", "2 1 MANGO BICHE 15,648", "3 1 PEPSI CERO 8,241", "4 1 SODA MARACUYA 11,852", "5 1 SODA MICHELADA 10,092",
+        "6 2 JUGO DE MANGO AGUA 18,334", "7 1 LASAGNA MIXTA 36,851", "8 1 CANNELONI TRUFADO 39,723", "9 1 SPAGUETTI GIARDINO 36,852",
+        "10 1 SODA SANDIA 11,851", "11 1 PEPSI CERO 8,241", "12 1 SODA MICHELADA 10,093", "13 1 JUGO MANGO LECHE 9,722",
+        "14 1 STROGANOFF CREMOSO 46,111", "15 1 SALMON PARMESSANO 46,204", "16 1 FETTUCCINE PESTO 31,296", "17 1 SPAGUETTI GIARDINO 36,852",
+        "18 1 JUGO MANGO LECHE 9,722",
+        "TOTAL ITEMS.......... 18", "SUBTOTAL $387,685", "DESCUENTO $0", "IMPUESTO $31,015", "SUBTOTAL CON IMPUESTO $418,700",
+        "VALOR PROPINA $38,769", "TOTAL CON SERVICIO $457,469",
+        "-------[ INFORMACION TRIBUTARIA ]-------", "Tarifa Vlr Base Vlr Impto", "INC 8% 387,685 31,015",
+    )
+    val pf = ReceiptParser.parseRows(factura)
+    println("   productos ${pf.items.size}, suma ${pf.items.sumOf { it.price }}, propina ${pf.tip}, impuesto aparte ${pf.taxesAdded}, total ${pf.total}")
+    check(pf.items.size == 17 && pf.items.sumOf { it.price } == 387685L, "lee los 17 productos: suma 387.685 (igual al subtotal)")
+    check(pf.items[0].name == "Mango Biche" && pf.items[0].quantity == 1, "el número de fila no se confunde con la cantidad")
+    check(pf.items[4].quantity == 2 && pf.items[4].name == "Jugo De Mango Agua", "cantidad 2 en jugo de mango")
+    check(pf.tip == 38769L, "propina 38.769, no el total con servicio")
+    check(pf.total == 457469L, "total 457.469")
+    check(pf.taxesAdded == 31015L, "impuesto 31.015 cobrado aparte (una sola vez)")
+    val pi = Splitter.split(SplitInput(listOf("A"), pf.items.mapIndexed { i, it -> Item(i.toLong(), it.name, it.price, setOf("A")) },
+        TipMode.INCLUDED, tipIncluded = pf.tip!!, taxesAdded = pf.taxesAdded!!))
+    check(pi.billTotal == 457469L, "la app llega exactamente al total de la factura: 457.469")
 }
