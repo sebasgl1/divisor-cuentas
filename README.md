@@ -2,7 +2,7 @@
 
 App Android para dividir la cuenta entre amigos: foto a la cuenta, cada quien marca lo suyo, propina ajustable y resumen para WhatsApp. Lleva los saldos por grupo. Todo funciona en el teléfono, sin cuentas ni servidor.
 
-## Versión 0.1
+## Versión 0.2
 - Foto a la cuenta (o desde la galería): el texto se lee en el mismo teléfono y se convierten las filas en productos con precio.
 - Detecta la propina que ya trae la cuenta y si el impoconsumo viene incluido o se cobra aparte.
 - Productos a mano, siempre gratis.
@@ -22,5 +22,11 @@ App Android para dividir la cuenta entre amigos: foto a la cuenta, cada quien ma
 Cada push a `main` compila la app en GitHub Actions. En **Actions**, abre la última ejecución y descarga `divisor-cuentas-debug`.
 
 ## Pendiente
-- Anuncios reales: banner y video con recompensa.
+- Anuncios reales con AdMob (plan aprobado, sin implementar):
+  1. Banner pequeño abajo.
+  2. Video con recompensa para escaneos extra.
+  3. Anuncio grande solo al terminar (después de compartir o guardar), máximo 1 cada 4 horas y nunca en los primeros 2 días.
+  4. "Sin anuncios por 24 horas" a cambio de un video.
+  5. Más adelante, pago único para quitar anuncios.
+  Nada de anuncios al abrir la app.
 - Textos en inglés.
