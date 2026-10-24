@@ -1,10 +1,13 @@
 package io.github.sebasgl1.divisorcuentas.ui
 
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 
 val Green = Color(0xFF0F8A5F)
@@ -31,5 +34,9 @@ private val Dark = darkColorScheme(
 
 @Composable
 fun DivisorTheme(content: @Composable () -> Unit) {
-    MaterialTheme(colorScheme = if (isSystemInDarkTheme()) Dark else Light, content = content)
+    MaterialTheme(colorScheme = if (isSystemInDarkTheme()) Dark else Light) {
+        // El Surface le da a todos los textos el color del tema (claro en modo oscuro).
+        // Sin él, los textos sin color propio salen negros.
+        Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background, content = content)
+    }
 }
