@@ -4,6 +4,7 @@ import android.content.Context
 import io.github.sebasgl1.divisorcuentas.core.Ledger
 import io.github.sebasgl1.divisorcuentas.core.LedgerBill
 import io.github.sebasgl1.divisorcuentas.core.LedgerPayment
+import io.github.sebasgl1.divisorcuentas.core.PayFormat
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.serialization.Serializable
@@ -69,9 +70,28 @@ data class Payment(
     }
 }
 
+/** Un medio de pago para cobrar: cuenta bancaria, llave Bre-B, Nequi, Daviplata u otro. */
+@Serializable
+data class PayMethod(
+    val id: String,
+    val kind: String,
+    val bank: String = "",          // banco (cuenta) o nombre (otro)
+    val accountType: String = "",   // Ahorros / Corriente
+    val number: String = "",        // número de cuenta, llave o celular
+    val holder: String = "",        // a nombre de (opcional)
+) {
+    fun line() = PayFormat.line(kind, bank, accountType, number, holder)
+}
+
+const val QR_ID = "qr"
+
 @Serializable
 data class Settings(
-    val payKey: String = "",        // llave Bre-B, Nequi o cuenta para cobrar
+    val payKey: String = "",        // versión anterior: una sola llave (se pasa a payMethods)
+    val payMethods: List<PayMethod> = emptyList(),
+    val selectedPay: List<String> = emptyList(), // medios que se mandan al cobrar (ids; "qr" = el código QR)
+    val hasQr: Boolean = false,
+    val qrVersion: Int = 0,
     val scanDay: String? = null,    // día del último escaneo
     val scansUsed: Int = 0,         // escaneos usados ese día
     val firstUse: Long = 0,         // cuándo se abrió la app por primera vez (ms)
@@ -97,6 +117,19 @@ fun AppData.balances(groupId: String): Map<String, Long> {
     )
 }
 
+/** Medios de pago elegidos para mandar (los que existen). */
+fun AppData.selectedPay(): Set<String> {
+    val valid = settings.payMethods.map { it.id }.toSet() + (if (settings.hasQr) setOf(QR_ID) else emptySet())
+    return settings.selectedPay.filter { it in valid }.toSet()
+}
+
+fun AppData.payLines(): List<String> {
+    val sel = selectedPay()
+    return settings.payMethods.filter { it.id in sel }.map { it.line() }
+}
+
+fun AppData.sendQr(): Boolean = settings.hasQr && QR_ID in selectedPay()
+
 private val colombia = Locale("es", "CO")
 fun pesos(n: Long): String = "$" + NumberFormat.getIntegerInstance(colombia).format(n)
 
@@ -119,6 +152,11 @@ object Store {
             AppData()
         }
         if (_data.value.let { d -> d.bills.any { it.settled } || d.payments.any { it.settled } }) update { migrateSettled(it) }
+        // La llave única de antes pasa a ser el primer medio de pago.
+        if (_data.value.settings.payKey.isNotBlank() && _data.value.settings.payMethods.isEmpty()) update { d ->
+            val m = PayMethod(UUID.randomUUID().toString(), PayFormat.KEY, number = d.settings.payKey)
+            d.copy(settings = d.settings.copy(payKey = "", payMethods = listOf(m), selectedPay = listOf(m.id)))
+        }
         if (_data.value.settings.firstUse == 0L) update { d -> d.copy(settings = d.settings.copy(firstUse = System.currentTimeMillis())) }
     }
 
@@ -204,7 +242,50 @@ object Store {
 
     fun pauseAds(millis: Long) = update { d -> d.copy(settings = d.settings.copy(noAdsUntil = System.currentTimeMillis() + millis)) }
 
-    fun setPayKey(key: String) = update { d -> d.copy(settings = d.settings.copy(payKey = key.trim())) }
+    fun savePayMethod(m: PayMethod) = update { d ->
+        val exists = d.settings.payMethods.any { it.id == m.id }
+        d.copy(
+            settings = d.settings.copy(
+                payMethods = if (exists) d.settings.payMethods.map { if (it.id == m.id) m else it } else d.settings.payMethods + m,
+                selectedPay = if (exists) d.settings.selectedPay else d.settings.selectedPay + m.id, // uno nuevo queda elegido
+            ),
+        )
+    }
+
+    fun deletePayMethod(id: String) = update { d ->
+        d.copy(settings = d.settings.copy(payMethods = d.settings.payMethods.filter { it.id != id }, selectedPay = d.settings.selectedPay - id))
+    }
+
+    fun togglePay(id: String) = update { d ->
+        val sel = d.settings.selectedPay
+        d.copy(settings = d.settings.copy(selectedPay = if (id in sel) sel - id else sel + id))
+    }
+
+    // ---------- Código QR para cobrar ----------
+
+    private fun qrFile(context: Context) = File(File(context.filesDir, "cobro").apply { mkdirs() }, "qr.jpg")
+
+    /** Copia la imagen elegida dentro de la app (así no se pierde si la borran de la galería). */
+    fun setQr(context: Context, uri: android.net.Uri): Boolean {
+        val ok = try {
+            context.contentResolver.openInputStream(uri)?.use { input -> qrFile(context).outputStream().use { input.copyTo(it) } } != null
+        } catch (e: Exception) { false }
+        if (ok) update { d ->
+            d.copy(settings = d.settings.copy(hasQr = true, qrVersion = d.settings.qrVersion + 1,
+                selectedPay = if (QR_ID in d.settings.selectedPay) d.settings.selectedPay else d.settings.selectedPay + QR_ID))
+        }
+        return ok
+    }
+
+    fun removeQr(context: Context) {
+        qrFile(context).delete()
+        update { d -> d.copy(settings = d.settings.copy(hasQr = false, selectedPay = d.settings.selectedPay - QR_ID)) }
+    }
+
+    fun qrPath(context: Context): File = qrFile(context)
+
+    fun qrUri(context: Context): android.net.Uri =
+        androidx.core.content.FileProvider.getUriForFile(context, context.packageName + ".files", qrFile(context))
 
     fun freeScanAvailable(): Boolean {
         val s = _data.value.settings

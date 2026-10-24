@@ -106,11 +106,11 @@ fun main() {
     check(!AdPolicy.canShowInterstitial(t0 + 3 * dia, t0, 0, t0 + 3 * dia + h), "con 24 horas sin anuncios, no sale")
 
     // ---- Mensaje para cobrar ----
-    val msg = Reminder.text("Adri", 15000, "Sebas", "Amigos", listOf(Triple("Asado", "2026-10-20", 25000L)), 10000, "@sebas", { "$" + it })
+    val msg = Reminder.text("Adri", 15000, "Sebas", "Amigos", listOf(Triple("Asado", "2026-10-20", 25000L)), 10000, listOf("Llave Bre-B: @sebas"), false, { "$" + it })
     println(msg.prependIndent("   "))
     check(msg.contains("Hola Adri") && msg.contains("\$15000 para Sebas") && msg.contains("Asado") && msg.contains("−\$10000") && msg.contains("@sebas"),
         "el mensaje dice cuánto debe, a quién, el detalle, lo abonado y la llave")
-    check(!Reminder.text("Adri", 5, null, "G", emptyList(), 0, "", { "$" + it }).contains("Llave"), "sin llave guardada no la menciona")
+    check(!Reminder.text("Adri", 5, null, "G", emptyList(), 0, emptyList(), false, { "$" + it }).contains("Para pagar"), "sin llave guardada no la menciona")
 
     // ---- Partes desiguales ----
     val botella = Item(1, "Botella", 90000, setOf("Sebas", "Adri"), mapOf("Sebas" to 2))
@@ -131,4 +131,11 @@ fun main() {
     val b6 = Ledger.balances(grupo, listOf(salida, LedgerBill("Angie", 40000, grupo.associateWith { 10000L })), listOf(prestamo) + pagos)
     check(b6.values.all { it == 0L }, "\"ya todos pagaron\" anota pagos que dejan a todos en cero")
     check(pagos.size <= grupo.size - 1, "con el mínimo de pagos")
+
+    // ---- Medios de pago ----
+    check(PayFormat.line(PayFormat.ACCOUNT, "Bancolombia", "Ahorros", "123-456789-00", "Sebastián") == "Bancolombia · Cuenta de ahorros · 123-456789-00 · a nombre de Sebastián", "cuenta bancaria completa")
+    check(PayFormat.line(PayFormat.NEQUI, "", "", "3001234567", "") == "Nequi: 3001234567", "Nequi")
+    val dos = Reminder.text("Adri", 5000, "Sebas", "G", emptyList(), 0, listOf("Nequi: 300", "Llave Bre-B: @s"), true, { "$" + it })
+    println(dos.prependIndent("   "))
+    check(dos.contains("• Nequi: 300") && dos.contains("• Llave Bre-B: @s") && dos.contains("Código QR adjunto"), "varios medios de pago y el QR en el mensaje")
 }

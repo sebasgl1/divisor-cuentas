@@ -49,12 +49,13 @@ import io.github.sebasgl1.divisorcuentas.data.SavedBill
 import io.github.sebasgl1.divisorcuentas.data.Group
 import io.github.sebasgl1.divisorcuentas.data.Store
 import io.github.sebasgl1.divisorcuentas.data.balances
+import io.github.sebasgl1.divisorcuentas.data.payLines
+import io.github.sebasgl1.divisorcuentas.data.sendQr
 import io.github.sebasgl1.divisorcuentas.data.pesos
 
 @Composable
 fun HomeScreen(data: AppData, onNewBill: (Group?) -> Unit, onOpenGroup: (String) -> Unit) {
     var newGroup by remember { mutableStateOf(false) }
-    var editKey by remember { mutableStateOf(false) }
 
     Column(
         Modifier
@@ -99,15 +100,7 @@ fun HomeScreen(data: AppData, onNewBill: (Group?) -> Unit, onOpenGroup: (String)
         }
         OutlinedButton(onClick = { newGroup = true }, modifier = Modifier.fillMaxWidth()) { Text("Crear grupo") }
 
-        Label("Para cobrar")
-        Row(Modifier.fillMaxWidth().clickable { editKey = true }.padding(vertical = 4.dp)) {
-            Text(
-                data.settings.payKey.ifBlank { "Agrega tu llave Bre-B o Nequi para incluirla al compartir" },
-                fontSize = 14.sp, modifier = Modifier.weight(1f),
-                color = if (data.settings.payKey.isBlank()) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onBackground,
-            )
-            Text("Editar", color = MaterialTheme.colorScheme.primary, fontSize = 14.sp)
-        }
+        PaySection(data)
 
         Label("Anuncios")
         val context = LocalContext.current
@@ -135,10 +128,6 @@ fun HomeScreen(data: AppData, onNewBill: (Group?) -> Unit, onOpenGroup: (String)
     if (newGroup) GroupDialog(null, onDismiss = { newGroup = false }) { name, members ->
         Store.saveGroup(null, name, members)
         newGroup = false
-    }
-    if (editKey) TextDialog("Tu llave para cobrar", "Llave Bre-B, Nequi o cuenta", data.settings.payKey, onDismiss = { editKey = false }) {
-        Store.setPayKey(it)
-        editKey = false
     }
 }
 
@@ -350,17 +339,8 @@ private fun remind(context: android.content.Context, data: AppData, group: Group
         .map { Triple(if (it.note.isNotBlank()) "Préstamo: ${it.note}" else "Préstamo de ${it.from}", it.date, it.amount) }
     val paid = moves.filter { it.kind != Payment.KIND_LOAN && it.from == debtor }.sumOf { it.amount }
     val lines = (bills + loans).sortedBy { it.second }
-    val text = Reminder.text(debtor, owed, Ledger.suggestedPayee(balances, debtor), group.name, lines, paid, data.settings.payKey, ::pesos)
-    val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
-        type = "text/plain"
-        putExtra(android.content.Intent.EXTRA_TEXT, text)
-    }
-    val whatsapp = android.content.Intent(send).setPackage("com.whatsapp")
-    try {
-        context.startActivity(whatsapp)
-    } catch (e: android.content.ActivityNotFoundException) {
-        context.startActivity(android.content.Intent.createChooser(send, "Cobrar a $debtor"))
-    }
+    val text = Reminder.text(debtor, owed, Ledger.suggestedPayee(balances, debtor), group.name, lines, paid, data.payLines(), data.sendQr(), ::pesos)
+    sendMessage(context, text, "Cobrar a $debtor", data.sendQr())
 }
 
 /** Préstamo nuevo, o editar un préstamo o pago ya anotado. */

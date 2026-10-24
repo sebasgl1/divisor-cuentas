@@ -2,7 +2,7 @@
 
 App Android para dividir la cuenta entre amigos: foto a la cuenta, cada quien marca lo suyo, propina ajustable y resumen para WhatsApp. Lleva los saldos por grupo. Todo funciona en el teléfono, sin cuentas ni servidor.
 
-## Versión 0.3
+## Versión 0.4
 - Foto a la cuenta (o desde la galería): el texto se lee en el mismo teléfono y se convierten las filas en productos con precio.
 - Detecta la propina que ya trae la cuenta y si el impoconsumo viene incluido o se cobra aparte.
 - Productos a mano, siempre gratis.
@@ -18,14 +18,15 @@ App Android para dividir la cuenta entre amigos: foto a la cuenta, cada quien ma
 - Cobrar por WhatsApp: botón "Cobrar" junto a quien debe; manda cuánto debe, a quién, el detalle de las cuentas, lo abonado y la llave.
 - Pagos por persona: botón "Pagó" junto a quien debe, con abono parcial y a quién le pagó. Los pagos salen en el historial y se pueden borrar.
 - Las cuentas guardadas se abren desde el historial para editarlas o borrarlas (las guardadas antes de esta versión se abren con la parte de cada uno).
-- Compartir por WhatsApp con la llave Bre-B o Nequi para cobrar.
+- Varios medios de pago en "Para cobrar": cuenta bancaria (banco, ahorros/corriente, número), llave Bre-B, Nequi, Daviplata u otro, y una imagen de código QR.
+- Al compartir o cobrar se eligen cuáles mandar (se recuerda la elección); el QR va como imagen en el mismo mensaje.
 - Un escaneo gratis al día; el siguiente pide un video con recompensa (si no hay video disponible, se deja escanear igual).
 - Anuncios de AdMob, por ahora con los IDs de PRUEBA de Google (`ads/Ads.kt` y `AndroidManifest.xml`):
   banner pequeño abajo; anuncio grande solo al terminar (al volver de compartir o al guardar), máximo 1 cada 4 horas y nunca los primeros 2 días;
   "sin anuncios por 24 horas" a cambio de un video; aviso de consentimiento de Google (UMP). Nada de anuncios al abrir la app.
 
 ## Pruebas de la lógica
-`coretest/Main.kt` prueba la división, el lector de cuentas, los saldos con abonos y préstamos y las partes desiguales, las reglas de anuncios y el mensaje de cobro (42 casos).
+`coretest/Main.kt` prueba la división, el lector de cuentas, los saldos con abonos y préstamos y las partes desiguales, las reglas de anuncios el mensaje de cobro y los medios de pago (45 casos).
 
 ## Cómo obtener el APK
 Cada push a `main` compila la app en GitHub Actions y la publica como versión descargable.

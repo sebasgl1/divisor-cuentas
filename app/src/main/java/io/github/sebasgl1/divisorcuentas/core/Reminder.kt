@@ -13,7 +13,8 @@ object Reminder {
         group: String,
         bills: List<Triple<String, String, Long>>,
         paid: Long,
-        payKey: String,
+        payLines: List<String>,
+        withQr: Boolean,
         money: (Long) -> String,
     ): String = buildString {
         append("Hola $debtor 👋 ")
@@ -21,11 +22,19 @@ object Reminder {
         appendLine(" de las cuentas de $group:")
         bills.forEach { (title, date, share) -> appendLine("• $title ($date): ${money(share)}") }
         if (paid > 0) appendLine("• Ya abonaste: −${money(paid)}")
-        if (payKey.isNotBlank()) {
-            appendLine()
-            appendLine("Llave para pagar: $payKey")
-        }
+        appendPayment(payLines, withQr)
         appendLine()
         append("Hecho con Divisor de Cuentas")
     }
+
+    /** Bloque "Para pagar" con los medios de pago elegidos. */
+    fun StringBuilder.appendPayment(payLines: List<String>, withQr: Boolean) {
+        if (payLines.isEmpty() && !withQr) return
+        appendLine()
+        appendLine("Para pagar:")
+        payLines.forEach { appendLine("• $it") }
+        if (withQr) appendLine("• Código QR adjunto")
+    }
+
+    fun paymentBlock(payLines: List<String>, withQr: Boolean): String = buildString { appendPayment(payLines, withQr) }
 }

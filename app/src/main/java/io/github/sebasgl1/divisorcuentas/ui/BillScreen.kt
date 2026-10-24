@@ -67,6 +67,8 @@ import io.github.sebasgl1.divisorcuentas.data.SavedItem
 import io.github.sebasgl1.divisorcuentas.data.Group
 import io.github.sebasgl1.divisorcuentas.data.Store
 import io.github.sebasgl1.divisorcuentas.data.pesos
+import io.github.sebasgl1.divisorcuentas.data.payLines
+import io.github.sebasgl1.divisorcuentas.data.sendQr
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -343,8 +345,11 @@ fun BillScreen(draft: Draft, data: AppData, onBack: () -> Unit, onSaved: (String
 
         ResultCard(result)
 
+        Label("Cobrar con")
+        PayChips(data)
+
         Button(
-            onClick = { share(context, draft, result, data.settings.payKey); Ads.queueAfterShare() },
+            onClick = { share(context, draft, result, data); Ads.queueAfterShare() },
             enabled = draft.items.isNotEmpty() && result.unassigned.isEmpty(),
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
         ) { Text("Compartir por WhatsApp", fontWeight = FontWeight.Bold) }
@@ -455,7 +460,7 @@ private fun save(draft: Draft, groupId: String, result: SplitResult) {
     )
 }
 
-private fun share(context: android.content.Context, draft: Draft, r: SplitResult, payKey: String) {
+private fun share(context: android.content.Context, draft: Draft, r: SplitResult, data: AppData) {
     val day = LocalDate.now().format(DateTimeFormatter.ofPattern("d MMM", Locale("es", "CO")))
     val text = buildString {
         appendLine("🧾 ${draft.title.ifBlank { "Cuenta" }} ($day)")
@@ -466,15 +471,12 @@ private fun share(context: android.content.Context, draft: Draft, r: SplitResult
         r.shares.forEach { s -> appendLine("${s.name}: ${pesos(s.total)}") }
         appendLine()
         append("Pagó ${draft.payer}.")
-        if (payKey.isNotBlank()) append(" Llave para pagarle: $payKey")
+        appendLine()
+        append(io.github.sebasgl1.divisorcuentas.core.Reminder.paymentBlock(data.payLines(), data.sendQr()))
         appendLine()
         append("Hecho con Divisor de Cuentas")
     }
-    val send = Intent(Intent.ACTION_SEND).apply {
-        type = "text/plain"
-        putExtra(Intent.EXTRA_TEXT, text)
-    }
-    context.startActivity(Intent.createChooser(send, "Compartir cuenta"))
+    sendMessage(context, text, "Compartir cuenta", data.sendQr())
 }
 
 @Composable
