@@ -36,7 +36,11 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.FilterChip
 import androidx.compose.ui.text.input.KeyboardType
+import io.github.sebasgl1.divisorcuentas.ads.AdBanner
+import io.github.sebasgl1.divisorcuentas.ads.Ads
+import io.github.sebasgl1.divisorcuentas.core.AdPolicy
 import io.github.sebasgl1.divisorcuentas.core.Ledger
+import androidx.compose.ui.platform.LocalContext
 import io.github.sebasgl1.divisorcuentas.data.AppData
 import io.github.sebasgl1.divisorcuentas.data.Payment
 import io.github.sebasgl1.divisorcuentas.data.SavedBill
@@ -101,6 +105,27 @@ fun HomeScreen(data: AppData, onNewBill: (Group?) -> Unit, onOpenGroup: (String)
                 color = if (data.settings.payKey.isBlank()) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onBackground,
             )
             Text("Editar", color = MaterialTheme.colorScheme.primary, fontSize = 14.sp)
+        }
+
+        Label("Anuncios")
+        val context = LocalContext.current
+        val pausedUntil = data.settings.noAdsUntil
+        if (AdPolicy.adsPaused(System.currentTimeMillis(), pausedUntil)) {
+            val hour = java.time.Instant.ofEpochMilli(pausedUntil).atZone(java.time.ZoneId.systemDefault())
+                .format(java.time.format.DateTimeFormatter.ofPattern("EEE h:mm a", java.util.Locale("es", "CO")))
+            Text("Sin anuncios hasta el $hour", fontSize = 14.sp, color = MaterialTheme.colorScheme.primary)
+        } else {
+            Row(
+                Modifier.fillMaxWidth().clickable {
+                    (context as? android.app.Activity)?.let { Ads.showRewarded(it) { Store.pauseAds(AdPolicy.NO_ADS_REWARD) } }
+                }.padding(vertical = 4.dp),
+            ) {
+                Text("Mira un video y quita los anuncios por 24 horas", fontSize = 14.sp, modifier = Modifier.weight(1f))
+                Text("Ver", color = MaterialTheme.colorScheme.primary, fontSize = 14.sp)
+            }
+        }
+        if (Ads.privacyOptionsRequired) {
+            TextButton(onClick = { (context as? android.app.Activity)?.let { Ads.showPrivacyOptions(it) } }) { Text("Privacidad de los anuncios") }
         }
         AdBanner()
     }

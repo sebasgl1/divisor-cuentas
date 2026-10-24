@@ -52,6 +52,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.github.sebasgl1.divisorcuentas.ads.AdBanner
+import io.github.sebasgl1.divisorcuentas.ads.Ads
 import io.github.sebasgl1.divisorcuentas.core.Item
 import io.github.sebasgl1.divisorcuentas.core.ParsedReceipt
 import io.github.sebasgl1.divisorcuentas.core.SplitInput
@@ -334,7 +336,7 @@ fun BillScreen(draft: Draft, data: AppData, onBack: () -> Unit, onSaved: (String
         ResultCard(result)
 
         Button(
-            onClick = { share(context, draft, result, data.settings.payKey) },
+            onClick = { share(context, draft, result, data.settings.payKey); Ads.queueAfterShare() },
             enabled = draft.items.isNotEmpty() && result.unassigned.isEmpty(),
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
         ) { Text("Compartir por WhatsApp", fontWeight = FontWeight.Bold) }
@@ -343,6 +345,7 @@ fun BillScreen(draft: Draft, data: AppData, onBack: () -> Unit, onSaved: (String
                 val gid = draft.groupId
                 if (gid != null) {
                     save(draft, gid, result); onSaved(gid)
+                    (context as? android.app.Activity)?.let { Ads.afterFinish(it) }
                 } else saveAsGroup = true
             },
             enabled = draft.items.isNotEmpty() && result.unassigned.isEmpty(),
@@ -394,8 +397,12 @@ fun BillScreen(draft: Draft, data: AppData, onBack: () -> Unit, onSaved: (String
             onDismissRequest = { pendingScan = null },
             title = { Text("Ya usaste el escaneo gratis de hoy") },
             text = { Text("Mira un video corto para escanear otra cuenta, o agrega los productos a mano sin costo.") },
-            // TODO(anuncios): mostrar el video con recompensa y solo al terminarlo ejecutar `action`.
-            confirmButton = { TextButton(onClick = { pendingScan = null; action() }) { Text("Ver video") } },
+            confirmButton = {
+                TextButton(onClick = {
+                    pendingScan = null
+                    (context as? android.app.Activity)?.let { Ads.showRewarded(it) { action() } } ?: action()
+                }) { Text("Ver video") }
+            },
             dismissButton = { TextButton(onClick = { pendingScan = null; editItem = Item(0, "", 0) }) { Text("Agregar a mano") } },
         )
     }
@@ -423,6 +430,7 @@ fun BillScreen(draft: Draft, data: AppData, onBack: () -> Unit, onSaved: (String
         save(draft, gid, result)
         saveAsGroup = false
         onSaved(gid)
+        (context as? android.app.Activity)?.let { Ads.afterFinish(it) }
     }
 }
 
@@ -502,18 +510,6 @@ private fun ResultCard(r: SplitResult) {
 @Composable
 fun Label(text: String) {
     Text(text.uppercase(), fontSize = 12.sp, letterSpacing = 1.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant)
-}
-
-/** Lugar del banner: abajo, nunca encima de la lista ni del resultado. */
-@Composable
-fun AdBanner() {
-    Box(
-        Modifier
-            .fillMaxWidth()
-            .height(50.dp)
-            .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(8.dp)),
-        contentAlignment = Alignment.Center,
-    ) { Text("Anuncio", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
 }
 
 @Composable

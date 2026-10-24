@@ -2,7 +2,7 @@
 
 App Android para dividir la cuenta entre amigos: foto a la cuenta, cada quien marca lo suyo, propina ajustable y resumen para WhatsApp. Lleva los saldos por grupo. Todo funciona en el teléfono, sin cuentas ni servidor.
 
-## Versión 0.2
+## Versión 0.3
 - Foto a la cuenta (o desde la galería): el texto se lee en el mismo teléfono y se convierten las filas en productos con precio.
 - Detecta la propina que ya trae la cuenta y si el impoconsumo viene incluido o se cobra aparte.
 - Productos a mano, siempre gratis.
@@ -13,21 +13,20 @@ App Android para dividir la cuenta entre amigos: foto a la cuenta, cada quien ma
 - Pagos por persona: botón "Pagó" junto a quien debe, con abono parcial y a quién le pagó. Los pagos salen en el historial y se pueden borrar.
 - Las cuentas guardadas se abren desde el historial para editarlas o borrarlas (las guardadas antes de esta versión se abren con la parte de cada uno).
 - Compartir por WhatsApp con la llave Bre-B o Nequi para cobrar.
-- Un escaneo gratis al día; el siguiente pide un video (por ahora el video es un espacio reservado).
+- Un escaneo gratis al día; el siguiente pide un video con recompensa (si no hay video disponible, se deja escanear igual).
+- Anuncios de AdMob, por ahora con los IDs de PRUEBA de Google (`ads/Ads.kt` y `AndroidManifest.xml`):
+  banner pequeño abajo; anuncio grande solo al terminar (al volver de compartir o al guardar), máximo 1 cada 4 horas y nunca los primeros 2 días;
+  "sin anuncios por 24 horas" a cambio de un video; aviso de consentimiento de Google (UMP). Nada de anuncios al abrir la app.
 
 ## Pruebas de la lógica
-`coretest/Main.kt` prueba la división y el lector de cuentas y los saldos con abonos (28 casos).
+`coretest/Main.kt` prueba la división, el lector de cuentas, los saldos con abonos y las reglas de anuncios (33 casos).
 
 ## Cómo obtener el APK
 Cada push a `main` compila la app en GitHub Actions y la publica como versión descargable.
 Enlace directo a la última versión: https://github.com/sebasgl1/divisor-cuentas/releases/latest/download/divisor-cuentas.apk
 
 ## Pendiente
-- Anuncios reales con AdMob (plan aprobado, sin implementar):
-  1. Banner pequeño abajo.
-  2. Video con recompensa para escaneos extra.
-  3. Anuncio grande solo al terminar (después de compartir o guardar), máximo 1 cada 4 horas y nunca en los primeros 2 días.
-  4. "Sin anuncios por 24 horas" a cambio de un video.
-  5. Más adelante, pago único para quitar anuncios.
-  Nada de anuncios al abrir la app.
+- Cambiar los IDs de prueba por los de la cuenta de AdMob al pasar a producción (durante la prueba cerrada se quedan los de prueba).
+- Compra única para quitar anuncios.
+- Política de privacidad y app-ads.txt (GitHub Pages).
 - Textos en inglés.

@@ -96,4 +96,12 @@ fun main() {
     check(b2.values.sum() == 0L, "los saldos del grupo siempre suman cero")
     val b3 = Ledger.balances(grupo, listOf(salida, LedgerBill("Angie", 40000, grupo.associateWith { 10000L })), emptyList())
     check(Ledger.suggestedPayee(b3, "Adri") == "Sebas", "con dos que pagaron, se sugiere pagarle a quien más le deben")
+
+    // ---- Reglas de anuncios ----
+    val h = AdPolicy.HOUR; val dia = AdPolicy.DAY; val t0 = 1_000_000_000_000L
+    check(!AdPolicy.canShowInterstitial(t0 + dia, t0, 0, 0), "los primeros 2 días no sale el anuncio grande")
+    check(AdPolicy.canShowInterstitial(t0 + 2 * dia, t0, 0, 0), "desde el día 2 sí puede salir")
+    check(!AdPolicy.canShowInterstitial(t0 + 3 * dia, t0, t0 + 3 * dia - 3 * h, 0), "si salió hace 3 horas, no vuelve a salir")
+    check(AdPolicy.canShowInterstitial(t0 + 3 * dia, t0, t0 + 3 * dia - 4 * h, 0), "después de 4 horas sí")
+    check(!AdPolicy.canShowInterstitial(t0 + 3 * dia, t0, 0, t0 + 3 * dia + h), "con 24 horas sin anuncios, no sale")
 }

@@ -61,6 +61,9 @@ data class Settings(
     val payKey: String = "",        // llave Bre-B, Nequi o cuenta para cobrar
     val scanDay: String? = null,    // día del último escaneo
     val scansUsed: Int = 0,         // escaneos usados ese día
+    val firstUse: Long = 0,         // cuándo se abrió la app por primera vez (ms)
+    val lastInterstitial: Long = 0, // cuándo salió el último anuncio grande (ms)
+    val noAdsUntil: Long = 0,       // "sin anuncios por 24 horas" hasta este momento (ms)
 )
 
 @Serializable
@@ -102,6 +105,7 @@ object Store {
         } catch (e: Exception) {
             AppData()
         }
+        if (_data.value.settings.firstUse == 0L) update { d -> d.copy(settings = d.settings.copy(firstUse = System.currentTimeMillis())) }
     }
 
     @Synchronized
@@ -149,6 +153,10 @@ object Store {
             payments = d.payments.map { if (it.groupId == groupId) it.copy(settled = true) else it },
         )
     }
+
+    fun markInterstitialShown() = update { d -> d.copy(settings = d.settings.copy(lastInterstitial = System.currentTimeMillis())) }
+
+    fun pauseAds(millis: Long) = update { d -> d.copy(settings = d.settings.copy(noAdsUntil = System.currentTimeMillis() + millis)) }
 
     fun setPayKey(key: String) = update { d -> d.copy(settings = d.settings.copy(payKey = key.trim())) }
 

@@ -10,6 +10,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import io.github.sebasgl1.divisorcuentas.ads.Ads
 import io.github.sebasgl1.divisorcuentas.data.Store
 import io.github.sebasgl1.divisorcuentas.ui.BillScreen
 import io.github.sebasgl1.divisorcuentas.ui.DivisorTheme
@@ -22,6 +23,12 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         Store.init(applicationContext)
         setContent { DivisorTheme { App() } }
+        Ads.start(this)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        Ads.onResume(this)
     }
 }
 
