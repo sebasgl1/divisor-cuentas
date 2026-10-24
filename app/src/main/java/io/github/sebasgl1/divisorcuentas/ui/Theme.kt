@@ -25,11 +25,11 @@ private val Light = lightColorScheme(
 )
 private val Dark = darkColorScheme(
     primary = GreenLight, onPrimary = Color(0xFF06291D),
-    secondaryContainer = Color(0xFF1B3D31), onSecondaryContainer = Color(0xFFCDEFE0),
+    secondaryContainer = Color(0xFF1E6B50), onSecondaryContainer = Color(0xFFEFFFF8),
     background = Color(0xFF0F1513), onBackground = Color(0xFFE4ECE8),
     surface = Color(0xFF18201D), onSurface = Color(0xFFE4ECE8),
     surfaceVariant = Color(0xFF24302B), onSurfaceVariant = Color(0xFF9DB0A8),
-    error = CoralLight, outline = Color(0xFF34423C),
+    error = CoralLight, outline = Color(0xFF52625B),
 )
 
 @Composable
