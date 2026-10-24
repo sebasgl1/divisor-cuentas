@@ -83,4 +83,17 @@ fun main() {
         TipMode.INCLUDED, tipIncluded = 2001, taxesAdded = 1601, payer = "A"))
     check(r7.shares.sumOf { it.total } == r7.billTotal, "impuesto + propina + pesos sueltos: todo cuadra")
     check(r7.shares[1].total == r7.shares[2].total, "B y C consumieron lo mismo: pagan lo mismo")
+
+    // ---- Saldos y abonos por persona ----
+    val grupo = listOf("Sebas", "Adri", "Santi", "Angie")
+    val salida = LedgerBill("Sebas", 100000, grupo.associateWith { 25000L })
+    val b0 = Ledger.balances(grupo, listOf(salida), emptyList())
+    check(b0 == mapOf("Sebas" to 75000L, "Adri" to -25000L, "Santi" to -25000L, "Angie" to -25000L), "Sebas paga 100.000 entre 4: le deben 75.000")
+    val b1 = Ledger.balances(grupo, listOf(salida), listOf(LedgerPayment("Adri", "Sebas", 25000)))
+    check(b1["Adri"] == 0L && b1["Sebas"] == 50000L && b1["Santi"] == -25000L, "Adri pagó: queda al día y los demás siguen debiendo")
+    val b2 = Ledger.balances(grupo, listOf(salida), listOf(LedgerPayment("Santi", "Sebas", 10000)))
+    check(b2["Santi"] == -15000L && b2["Sebas"] == 65000L, "abono parcial de Santi: le quedan 15.000")
+    check(b2.values.sum() == 0L, "los saldos del grupo siempre suman cero")
+    val b3 = Ledger.balances(grupo, listOf(salida, LedgerBill("Angie", 40000, grupo.associateWith { 10000L })), emptyList())
+    check(Ledger.suggestedPayee(b3, "Adri") == "Sebas", "con dos que pagaron, se sugiere pagarle a quien más le deben")
 }

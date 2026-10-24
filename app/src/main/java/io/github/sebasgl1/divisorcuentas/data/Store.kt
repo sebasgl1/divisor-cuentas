@@ -1,6 +1,9 @@
 package io.github.sebasgl1.divisorcuentas.data
 
 import android.content.Context
+import io.github.sebasgl1.divisorcuentas.core.Ledger
+import io.github.sebasgl1.divisorcuentas.core.LedgerBill
+import io.github.sebasgl1.divisorcuentas.core.LedgerPayment
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.serialization.Serializable
@@ -24,6 +27,33 @@ data class SavedBill(
     val total: Long,
     val shares: Map<String, Long>,
     val settled: Boolean = false,
+    val detail: BillDetail? = null, // productos y ajustes, para poder abrirla y editarla
+)
+
+@Serializable
+data class SavedItem(val name: String, val price: Long, val people: List<String>)
+
+@Serializable
+data class BillDetail(
+    val people: List<String>,
+    val items: List<SavedItem>,
+    val tipMode: String = "PERCENT",
+    val tipPercent: Int = 10,
+    val tipIncluded: Long = 0,
+    val taxesAdded: Long = 0,
+    val roundTo: Long = 0,
+)
+
+/** Abono: `from` le pagó `amount` a `to` dentro de un grupo. */
+@Serializable
+data class Payment(
+    val id: String,
+    val groupId: String,
+    val from: String,
+    val to: String,
+    val amount: Long,
+    val date: String,
+    val settled: Boolean = false,
 )
 
 @Serializable
@@ -37,19 +67,18 @@ data class Settings(
 data class AppData(
     val groups: List<Group> = emptyList(),
     val bills: List<SavedBill> = emptyList(),
+    val payments: List<Payment> = emptyList(),
     val settings: Settings = Settings(),
 )
 
 /** Saldo de cada persona en un grupo: positivo = le deben, negativo = debe. */
 fun AppData.balances(groupId: String): Map<String, Long> {
     val group = groups.firstOrNull { it.id == groupId } ?: return emptyMap()
-    val net = linkedMapOf<String, Long>()
-    group.members.forEach { net[it] = 0L }
-    bills.filter { it.groupId == groupId && !it.settled }.forEach { b ->
-        net[b.payer] = (net[b.payer] ?: 0L) + b.total
-        b.shares.forEach { (p, v) -> net[p] = (net[p] ?: 0L) - v }
-    }
-    return net
+    return Ledger.balances(
+        group.members,
+        bills.filter { it.groupId == groupId && !it.settled }.map { LedgerBill(it.payer, it.total, it.shares) },
+        payments.filter { it.groupId == groupId && !it.settled }.map { LedgerPayment(it.from, it.to, it.amount) },
+    )
 }
 
 private val colombia = Locale("es", "CO")
@@ -92,15 +121,33 @@ object Store {
     }
 
     fun deleteGroup(id: String) = update { d ->
-        d.copy(groups = d.groups.filter { it.id != id }, bills = d.bills.filter { it.groupId != id })
+        d.copy(
+            groups = d.groups.filter { it.id != id },
+            bills = d.bills.filter { it.groupId != id },
+            payments = d.payments.filter { it.groupId != id },
+        )
     }
 
-    fun saveBill(groupId: String, title: String, payer: String, total: Long, shares: Map<String, Long>) = update { d ->
-        d.copy(bills = d.bills + SavedBill(UUID.randomUUID().toString(), groupId, title, LocalDate.now().toString(), payer, total, shares))
+    /** Guarda una cuenta nueva o, si `id` ya existe, la reemplaza (conserva la fecha). */
+    fun saveBill(id: String?, groupId: String, title: String, payer: String, total: Long, shares: Map<String, Long>, detail: BillDetail?) = update { d ->
+        val old = d.bills.firstOrNull { it.id == id }
+        val bill = SavedBill(old?.id ?: UUID.randomUUID().toString(), groupId, title, old?.date ?: LocalDate.now().toString(), payer, total, shares, old?.settled ?: false, detail)
+        d.copy(bills = if (old != null) d.bills.map { if (it.id == old.id) bill else it } else d.bills + bill)
     }
+
+    fun deleteBill(id: String) = update { d -> d.copy(bills = d.bills.filter { it.id != id }) }
+
+    fun addPayment(groupId: String, from: String, to: String, amount: Long) = update { d ->
+        d.copy(payments = d.payments + Payment(UUID.randomUUID().toString(), groupId, from, to, amount, LocalDate.now().toString()))
+    }
+
+    fun deletePayment(id: String) = update { d -> d.copy(payments = d.payments.filter { it.id != id }) }
 
     fun settleGroup(groupId: String) = update { d ->
-        d.copy(bills = d.bills.map { if (it.groupId == groupId) it.copy(settled = true) else it })
+        d.copy(
+            bills = d.bills.map { if (it.groupId == groupId) it.copy(settled = true) else it },
+            payments = d.payments.map { if (it.groupId == groupId) it.copy(settled = true) else it },
+        )
     }
 
     fun setPayKey(key: String) = update { d -> d.copy(settings = d.settings.copy(payKey = key.trim())) }

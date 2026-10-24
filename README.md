@@ -10,11 +10,13 @@ App Android para dividir la cuenta entre amigos: foto a la cuenta, cada quien ma
 - Propina por porcentaje o la que ya viene; se reparte según lo que consumió cada uno.
 - Redondeo opcional a $100 o $1.000.
 - Grupos guardados, saldos pendientes ("le deben / debe") e historial.
+- Pagos por persona: botón "Pagó" junto a quien debe, con abono parcial y a quién le pagó. Los pagos salen en el historial y se pueden borrar.
+- Las cuentas guardadas se abren desde el historial para editarlas o borrarlas (las guardadas antes de esta versión se abren con la parte de cada uno).
 - Compartir por WhatsApp con la llave Bre-B o Nequi para cobrar.
 - Un escaneo gratis al día; el siguiente pide un video (por ahora el video es un espacio reservado).
 
 ## Pruebas de la lógica
-`coretest/Main.kt` prueba la división y el lector de cuentas (23 casos).
+`coretest/Main.kt` prueba la división y el lector de cuentas y los saldos con abonos (28 casos).
 
 ## Cómo obtener el APK
 Cada push a `main` compila la app en GitHub Actions. En **Actions**, abre la última ejecución y descarga `divisor-cuentas-debug`.

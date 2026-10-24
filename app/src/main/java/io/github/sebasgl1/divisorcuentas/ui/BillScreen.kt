@@ -59,6 +59,9 @@ import io.github.sebasgl1.divisorcuentas.core.SplitResult
 import io.github.sebasgl1.divisorcuentas.core.Splitter
 import io.github.sebasgl1.divisorcuentas.core.TipMode
 import io.github.sebasgl1.divisorcuentas.data.AppData
+import io.github.sebasgl1.divisorcuentas.data.BillDetail
+import io.github.sebasgl1.divisorcuentas.data.SavedBill
+import io.github.sebasgl1.divisorcuentas.data.SavedItem
 import io.github.sebasgl1.divisorcuentas.data.Group
 import io.github.sebasgl1.divisorcuentas.data.Store
 import io.github.sebasgl1.divisorcuentas.data.pesos
@@ -67,7 +70,7 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 /** Cuenta en edición. Vive en memoria hasta que se guarda en un grupo. */
-class Draft(groupId: String?, title: String, people: List<String>) {
+class Draft(groupId: String?, title: String, people: List<String>, val editingId: String? = null) {
     var groupId by mutableStateOf(groupId)
     var title by mutableStateOf(title)
     var photo by mutableStateOf<Uri?>(null)   // última foto escaneada, para revisarla
@@ -83,6 +86,33 @@ class Draft(groupId: String?, title: String, people: List<String>) {
     private var nextId = 1L
 
     fun newId() = nextId++
+
+    fun toDetail() = BillDetail(
+        people.toList(),
+        items.map { SavedItem(it.name, it.price, people.filter { p -> p in it.people }) },
+        tipMode.name, tipPercent, tipIncluded, taxesAdded, roundTo,
+    )
+
+    companion object {
+        /** Abre una cuenta guardada para editarla. Las cuentas viejas (sin productos guardados) se abren con la parte de cada uno. */
+        fun fromSaved(bill: SavedBill): Draft {
+            val d = bill.detail
+            val draft = Draft(bill.groupId, bill.title, d?.people ?: bill.shares.keys.toList(), editingId = bill.id)
+            if (d != null) {
+                d.items.forEach { draft.items += Item(draft.newId(), it.name, it.price, it.people.toSet()) }
+                draft.tipMode = runCatching { TipMode.valueOf(d.tipMode) }.getOrDefault(TipMode.PERCENT)
+                draft.tipPercent = d.tipPercent
+                draft.tipIncluded = d.tipIncluded
+                draft.taxesAdded = d.taxesAdded
+                draft.roundTo = d.roundTo
+            } else {
+                bill.shares.forEach { (p, v) -> if (v > 0) draft.items += Item(draft.newId(), "Parte de $p", v, setOf(p)) }
+                draft.tipPercent = 0
+            }
+            draft.payer = bill.payer.takeIf { it in draft.people } ?: draft.people.firstOrNull() ?: ""
+            return draft
+        }
+    }
 
     fun input() = SplitInput(people.toList(), items.toList(), tipMode, tipPercent, tipIncluded, roundTo, taxesAdded, payer)
 
@@ -144,6 +174,7 @@ fun BillScreen(draft: Draft, data: AppData, onBack: () -> Unit, onSaved: (String
     val photoUri = remember { Scanner.photoUri(context) }
 
     var showPhoto by remember { mutableStateOf(false) }
+    var confirmDelete by remember { mutableStateOf(false) }
     var removeName by remember { mutableStateOf<String?>(null) }
 
     fun handle(uri: Uri) {
@@ -316,13 +347,39 @@ fun BillScreen(draft: Draft, data: AppData, onBack: () -> Unit, onSaved: (String
             },
             enabled = draft.items.isNotEmpty() && result.unassigned.isEmpty(),
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-        ) { Text(if (draft.groupId != null) "Guardar en el grupo" else "Guardar como grupo") }
+        ) {
+            Text(
+                when {
+                    draft.editingId != null -> "Guardar cambios"
+                    draft.groupId != null -> "Guardar en el grupo"
+                    else -> "Guardar como grupo"
+                },
+            )
+        }
+        if (draft.editingId != null) {
+            TextButton(onClick = { confirmDelete = true }, modifier = Modifier.fillMaxWidth()) {
+                Text("Borrar esta cuenta", color = MaterialTheme.colorScheme.error)
+            }
+        }
 
         AdBanner()
         Spacer(Modifier.height(8.dp))
     }
 
     if (showPhoto) draft.photo?.let { PhotoViewer(it, draft.photoVersion, onClose = { showPhoto = false }) }
+    if (confirmDelete) AlertDialog(
+        onDismissRequest = { confirmDelete = false },
+        title = { Text("¿Borrar esta cuenta?") },
+        text = { Text("Se quita del historial y de los saldos del grupo.") },
+        confirmButton = {
+            TextButton(onClick = {
+                draft.editingId?.let { Store.deleteBill(it) }
+                confirmDelete = false
+                draft.groupId?.let(onSaved) ?: onBack()
+            }) { Text("Borrar", color = MaterialTheme.colorScheme.error) }
+        },
+        dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancelar") } },
+    )
     removeName?.let { name ->
         AlertDialog(
             onDismissRequest = { removeName = null },
@@ -371,11 +428,13 @@ fun BillScreen(draft: Draft, data: AppData, onBack: () -> Unit, onSaved: (String
 
 private fun save(draft: Draft, groupId: String, result: SplitResult) {
     Store.saveBill(
+        id = draft.editingId,
         groupId = groupId,
         title = draft.title.ifBlank { "Cuenta" },
         payer = draft.payer,
         total = result.collected,
         shares = result.shares.associate { it.name to it.total },
+        detail = draft.toDetail(),
     )
 }
 

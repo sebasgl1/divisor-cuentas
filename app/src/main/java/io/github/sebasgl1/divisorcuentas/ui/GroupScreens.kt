@@ -31,7 +31,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.FilterChip
+import androidx.compose.ui.text.input.KeyboardType
+import io.github.sebasgl1.divisorcuentas.core.Ledger
 import io.github.sebasgl1.divisorcuentas.data.AppData
+import io.github.sebasgl1.divisorcuentas.data.Payment
+import io.github.sebasgl1.divisorcuentas.data.SavedBill
 import io.github.sebasgl1.divisorcuentas.data.Group
 import io.github.sebasgl1.divisorcuentas.data.Store
 import io.github.sebasgl1.divisorcuentas.data.balances
@@ -108,13 +116,18 @@ fun HomeScreen(data: AppData, onNewBill: (Group?) -> Unit, onOpenGroup: (String)
 }
 
 @Composable
-fun GroupScreen(data: AppData, groupId: String, onBack: () -> Unit, onNewBill: (Group) -> Unit) {
+fun GroupScreen(data: AppData, groupId: String, onBack: () -> Unit, onNewBill: (Group) -> Unit, onEditBill: (SavedBill) -> Unit) {
     val group = data.groups.firstOrNull { it.id == groupId }
     var edit by remember { mutableStateOf(false) }
     var confirmSettle by remember { mutableStateOf(false) }
+    var payFrom by remember { mutableStateOf<String?>(null) }
+    var removePayment by remember { mutableStateOf<Payment?>(null) }
     if (group == null) { onBackSafe(onBack); return }
     val balances = data.balances(groupId)
-    val bills = data.bills.filter { it.groupId == groupId }.sortedByDescending { it.date }
+    // Historial: cuentas y abonos juntos, lo más reciente arriba.
+    val history: List<Any> = (data.bills.filter { it.groupId == groupId } + data.payments.filter { it.groupId == groupId })
+        .reversed()
+        .sortedByDescending { if (it is SavedBill) it.date else (it as Payment).date }
 
     Column(
         Modifier
@@ -139,7 +152,7 @@ fun GroupScreen(data: AppData, groupId: String, onBack: () -> Unit, onNewBill: (
         Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
             Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 balances.forEach { (p, v) ->
-                    Row {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(p, modifier = Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
                         Text(
                             when {
@@ -153,6 +166,9 @@ fun GroupScreen(data: AppData, groupId: String, onBack: () -> Unit, onNewBill: (
                                 else -> MaterialTheme.colorScheme.onSurfaceVariant
                             },
                         )
+                        if (v < 0 && balances.values.any { it > 0 }) {
+                            TextButton(onClick = { payFrom = p }) { Text("Pagó") }
+                        }
                     }
                 }
                 if (balances.values.any { it != 0L }) {
@@ -162,14 +178,24 @@ fun GroupScreen(data: AppData, groupId: String, onBack: () -> Unit, onNewBill: (
         }
 
         Label("Historial")
-        if (bills.isEmpty()) Text("Aún no hay cuentas guardadas en este grupo.", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 14.sp)
-        bills.forEach { b ->
-            Row(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-                Column(Modifier.weight(1f)) {
-                    Text(b.title, fontWeight = FontWeight.SemiBold)
-                    Text("${b.date} · pagó ${b.payer}" + if (b.settled) " · saldada" else "", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (history.isEmpty()) Text("Aún no hay cuentas guardadas en este grupo.", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 14.sp)
+        history.forEach { h ->
+            when (h) {
+                is SavedBill -> Row(Modifier.fillMaxWidth().clickable { onEditBill(h) }.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(h.title, fontWeight = FontWeight.SemiBold)
+                        Text("${h.date} · pagó ${h.payer}" + if (h.settled) " · saldada" else "", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Text(pesos(h.total), fontWeight = FontWeight.SemiBold)
+                    Text("  ›", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                Text(pesos(b.total), fontWeight = FontWeight.SemiBold)
+                is Payment -> Row(Modifier.fillMaxWidth().clickable { removePayment = h }.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("${h.from} le pagó a ${h.to}", fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
+                        Text("${h.date} · abono" + if (h.settled) " · saldado" else "", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Text(pesos(h.amount), fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
+                }
             }
         }
         AdBanner()
@@ -179,12 +205,65 @@ fun GroupScreen(data: AppData, groupId: String, onBack: () -> Unit, onNewBill: (
         Store.saveGroup(group.id, name, members)
         edit = false
     }
+    payFrom?.let { from ->
+        PaymentDialog(from, balances, onDismiss = { payFrom = null }) { to, amount ->
+            Store.addPayment(group.id, from, to, amount)
+            payFrom = null
+        }
+    }
+    removePayment?.let { pay ->
+        AlertDialog(
+            onDismissRequest = { removePayment = null },
+            title = { Text("¿Borrar este pago?") },
+            text = { Text("${pay.from} le pagó ${pesos(pay.amount)} a ${pay.to}. Si lo borras, vuelve a quedar como deuda.") },
+            confirmButton = { TextButton(onClick = { Store.deletePayment(pay.id); removePayment = null }) { Text("Borrar", color = MaterialTheme.colorScheme.error) } },
+            dismissButton = { TextButton(onClick = { removePayment = null }) { Text("Cancelar") } },
+        )
+    }
     if (confirmSettle) AlertDialog(
         onDismissRequest = { confirmSettle = false },
         title = { Text("¿Ya todos pagaron?") },
         text = { Text("Los saldos de ${group.name} vuelven a cero. El historial se conserva.") },
         confirmButton = { TextButton(onClick = { Store.settleGroup(group.id); confirmSettle = false }) { Text("Sí, saldar") } },
         dismissButton = { TextButton(onClick = { confirmSettle = false }) { Text("Cancelar") } },
+    )
+}
+
+/** Registrar que `from` pagó: a quién y cuánto (puede ser solo una parte). */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun PaymentDialog(from: String, balances: Map<String, Long>, onDismiss: () -> Unit, onSave: (String, Long) -> Unit) {
+    val creditors = balances.filter { it.key != from && it.value > 0 }.keys.toList()
+    var to by remember { mutableStateOf(Ledger.suggestedPayee(balances, from) ?: creditors.firstOrNull() ?: "") }
+    val debt = -(balances[from] ?: 0L)
+    val suggested = minOf(debt, balances[to] ?: 0L).coerceAtLeast(0L)
+    var amount by remember(to) { mutableStateOf(suggested) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Pago de $from") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("Debe ${pesos(debt)} en total.", fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (creditors.size > 1) {
+                    Text("¿A quién le pagó?", fontSize = 14.sp)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        creditors.forEach { c -> FilterChip(selected = to == c, onClick = { to = c }, label = { Text(c) }) }
+                    }
+                } else {
+                    Text("Le pagó a $to", fontSize = 14.sp)
+                }
+                OutlinedTextField(
+                    value = if (amount == 0L) "" else amount.toString(),
+                    onValueChange = { t -> amount = t.filter(Char::isDigit).take(10).toLongOrNull() ?: 0L },
+                    label = { Text("Cuánto pagó") }, singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    supportingText = { Text(if (amount in 1 until suggested) "Abono parcial: le quedan ${pesos(debt - amount)}" else pesos(amount)) },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        },
+        confirmButton = { TextButton(enabled = to.isNotEmpty() && amount > 0, onClick = { onSave(to, amount) }) { Text("Registrar pago") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } },
     )
 }
 

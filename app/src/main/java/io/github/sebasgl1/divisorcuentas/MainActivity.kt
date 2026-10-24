@@ -40,7 +40,11 @@ private fun App() {
         }
         g != null -> {
             BackHandler { groupId = null }
-            GroupScreen(data, g, onBack = { groupId = null }, onNewBill = { grp -> draft = Draft(grp.id, "", grp.members) })
+            GroupScreen(
+                data, g, onBack = { groupId = null },
+                onNewBill = { grp -> draft = Draft(grp.id, "", grp.members) },
+                onEditBill = { bill -> draft = Draft.fromSaved(bill) },
+            )
         }
         else -> HomeScreen(
             data,
