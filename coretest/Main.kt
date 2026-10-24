@@ -120,4 +120,15 @@ fun main() {
     val r9 = Splitter.split(SplitInput(listOf("A", "B", "C"), listOf(Item(1, "Pizza", 10000, setOf("A", "B", "C"), mapOf("A" to 3))), TipMode.PERCENT, 10, payer = "C"))
     check(r9.shares.sumOf { it.total } == r9.billTotal, "con partes desiguales y propina, todo cuadra")
     check(r9.shares[0].consumed == 6000L && r9.shares[1].consumed == 2000L, "A ×3 de 5 partes = 6.000; B = 2.000")
+
+    // ---- Préstamos y "ya todos pagaron" ----
+    val prestamo = LedgerPayment("Sebas", "Adri", 50000) // Sebas le prestó a Adri: misma cuenta que un pago
+    val b4 = Ledger.balances(grupo, emptyList(), listOf(prestamo))
+    check(b4["Adri"] == -50000L && b4["Sebas"] == 50000L, "préstamo: Adri le debe 50.000 a Sebas")
+    val b5 = Ledger.balances(grupo, listOf(salida, LedgerBill("Angie", 40000, grupo.associateWith { 10000L })), listOf(prestamo))
+    val pagos = Ledger.settleUp(b5)
+    pagos.forEach { println("   ${it.from} -> ${it.to}: ${it.amount}") }
+    val b6 = Ledger.balances(grupo, listOf(salida, LedgerBill("Angie", 40000, grupo.associateWith { 10000L })), listOf(prestamo) + pagos)
+    check(b6.values.all { it == 0L }, "\"ya todos pagaron\" anota pagos que dejan a todos en cero")
+    check(pagos.size <= grupo.size - 1, "con el mínimo de pagos")
 }

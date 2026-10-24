@@ -44,7 +44,12 @@ data class BillDetail(
     val roundTo: Long = 0,
 )
 
-/** Abono: `from` le pagó `amount` a `to` dentro de un grupo. */
+/**
+ * Movimiento de plata entre dos personas de un grupo: `from` le da `amount` a `to`.
+ * - "pago": abono a una deuda.
+ * - "prestamo": `from` le prestó a `to` (la cuenta es la misma: `to` queda debiendo).
+ * - "saldo": pago anotado con "Ya todos pagaron".
+ */
 @Serializable
 data class Payment(
     val id: String,
@@ -54,7 +59,15 @@ data class Payment(
     val amount: Long,
     val date: String,
     val settled: Boolean = false,
-)
+    val kind: String = KIND_PAYMENT,
+    val note: String = "",
+) {
+    companion object {
+        const val KIND_PAYMENT = "pago"
+        const val KIND_LOAN = "prestamo"
+        const val KIND_SETTLE = "saldo"
+    }
+}
 
 @Serializable
 data class Settings(
@@ -105,6 +118,7 @@ object Store {
         } catch (e: Exception) {
             AppData()
         }
+        if (_data.value.let { d -> d.bills.any { it.settled } || d.payments.any { it.settled } }) update { migrateSettled(it) }
         if (_data.value.settings.firstUse == 0L) update { d -> d.copy(settings = d.settings.copy(firstUse = System.currentTimeMillis())) }
     }
 
@@ -113,6 +127,31 @@ object Store {
         val next = transform(_data.value)
         _data.value = next
         file?.writeText(json.encodeToString(AppData.serializer(), next))
+    }
+
+    /**
+     * Antes, "Ya todos pagaron" congelaba las cuentas (settled) y ya no se podían corregir.
+     * Ahora se descongelan y en su lugar se anotan los pagos que dejaron a todos al día: los saldos no cambian
+     * y todo vuelve a ser editable.
+     */
+    private fun migrateSettled(d: AppData): AppData {
+        val groupIds = (d.bills.filter { it.settled }.map { it.groupId } + d.payments.filter { it.settled }.map { it.groupId }).distinct()
+        val extra = groupIds.flatMap { gid ->
+            val members = d.groups.firstOrNull { it.id == gid }?.members ?: emptyList()
+            val oldBills = d.bills.filter { it.groupId == gid && it.settled }
+            val oldMoves = d.payments.filter { it.groupId == gid && it.settled }
+            val net = Ledger.balances(
+                members,
+                oldBills.map { LedgerBill(it.payer, it.total, it.shares) },
+                oldMoves.map { LedgerPayment(it.from, it.to, it.amount) },
+            )
+            val date = (oldBills.map { it.date } + oldMoves.map { it.date }).maxOrNull() ?: LocalDate.now().toString()
+            Ledger.settleUp(net).map { Payment(UUID.randomUUID().toString(), gid, it.from, it.to, it.amount, date, kind = Payment.KIND_SETTLE) }
+        }
+        return d.copy(
+            bills = d.bills.map { it.copy(settled = false) },
+            payments = d.payments.map { it.copy(settled = false) } + extra,
+        )
     }
 
     fun saveGroup(id: String?, name: String, members: List<String>): String {
@@ -141,17 +180,24 @@ object Store {
 
     fun deleteBill(id: String) = update { d -> d.copy(bills = d.bills.filter { it.id != id }) }
 
-    fun addPayment(groupId: String, from: String, to: String, amount: Long) = update { d ->
-        d.copy(payments = d.payments + Payment(UUID.randomUUID().toString(), groupId, from, to, amount, LocalDate.now().toString()))
+    fun addPayment(groupId: String, from: String, to: String, amount: Long, kind: String = Payment.KIND_PAYMENT, note: String = "") = update { d ->
+        d.copy(payments = d.payments + Payment(UUID.randomUUID().toString(), groupId, from, to, amount, LocalDate.now().toString(), kind = kind, note = note.trim()))
     }
+
+    fun updatePayment(p: Payment) = update { d -> d.copy(payments = d.payments.map { if (it.id == p.id) p else it }) }
 
     fun deletePayment(id: String) = update { d -> d.copy(payments = d.payments.filter { it.id != id }) }
 
+    /**
+     * "Ya todos pagaron": anota los pagos que dejan a todos en cero.
+     * No borra ni congela nada: si fue un error, se borran esos pagos desde el historial.
+     */
     fun settleGroup(groupId: String) = update { d ->
-        d.copy(
-            bills = d.bills.map { if (it.groupId == groupId) it.copy(settled = true) else it },
-            payments = d.payments.map { if (it.groupId == groupId) it.copy(settled = true) else it },
-        )
+        val today = LocalDate.now().toString()
+        val moves = Ledger.settleUp(d.balances(groupId)).map {
+            Payment(UUID.randomUUID().toString(), groupId, it.from, it.to, it.amount, today, kind = Payment.KIND_SETTLE)
+        }
+        d.copy(payments = d.payments + moves)
     }
 
     fun markInterstitialShown() = update { d -> d.copy(settings = d.settings.copy(lastInterstitial = System.currentTimeMillis())) }

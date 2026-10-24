@@ -10,7 +10,11 @@ App Android para dividir la cuenta entre amigos: foto a la cuenta, cada quien ma
 - Partes desiguales: al tocar un producto compartido, "¿Partes desiguales?" permite dar más partes a alguien (ej. Sebas ×2, Adri ×1). La pantalla principal no cambia.
 - Propina por porcentaje o la que ya viene; se reparte según lo que consumió cada uno.
 - Redondeo opcional a $100 o $1.000.
-- Grupos guardados, saldos pendientes ("le deben / debe") e historial.
+- Grupos guardados, saldos pendientes ("le deben / debe") e historial de cuentas, pagos y préstamos.
+- Préstamos: "Anotar préstamo" en el grupo (quién prestó, a quién, cuánto y una nota). Suma a los saldos como cualquier deuda.
+- Todo es editable: pagos y préstamos se abren desde el historial para corregirlos o borrarlos. "Ya todos pagaron" ya no congela nada: anota los pagos que dejan a todos al día (y se pueden borrar si fue un error). Los grupos saldados en versiones anteriores se convierten solos a este sistema.
+- Tocar el nombre de una persona en los saldos muestra solo su historial.
+- Borrar un grupo con movimientos pide escribir su nombre; quitar a alguien con saldo o historial pide confirmación.
 - Cobrar por WhatsApp: botón "Cobrar" junto a quien debe; manda cuánto debe, a quién, el detalle de las cuentas, lo abonado y la llave.
 - Pagos por persona: botón "Pagó" junto a quien debe, con abono parcial y a quién le pagó. Los pagos salen en el historial y se pueden borrar.
 - Las cuentas guardadas se abren desde el historial para editarlas o borrarlas (las guardadas antes de esta versión se abren con la parte de cada uno).
@@ -21,7 +25,7 @@ App Android para dividir la cuenta entre amigos: foto a la cuenta, cada quien ma
   "sin anuncios por 24 horas" a cambio de un video; aviso de consentimiento de Google (UMP). Nada de anuncios al abrir la app.
 
 ## Pruebas de la lógica
-`coretest/Main.kt` prueba la división, el lector de cuentas, los saldos con abonos y las partes desiguales, las reglas de anuncios y el mensaje de cobro (39 casos).
+`coretest/Main.kt` prueba la división, el lector de cuentas, los saldos con abonos y préstamos y las partes desiguales, las reglas de anuncios y el mensaje de cobro (42 casos).
 
 ## Cómo obtener el APK
 Cada push a `main` compila la app en GitHub Actions y la publica como versión descargable.

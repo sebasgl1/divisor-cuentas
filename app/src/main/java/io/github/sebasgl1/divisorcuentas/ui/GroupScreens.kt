@@ -3,6 +3,7 @@ package io.github.sebasgl1.divisorcuentas.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -147,14 +148,28 @@ fun GroupScreen(data: AppData, groupId: String, onBack: () -> Unit, onNewBill: (
     var edit by remember { mutableStateOf(false) }
     var confirmSettle by remember { mutableStateOf(false) }
     var payFrom by remember { mutableStateOf<String?>(null) }
+    var editMove by remember { mutableStateOf<Payment?>(null) }   // préstamo nuevo (id vacío) o movimiento a editar
     var removePayment by remember { mutableStateOf<Payment?>(null) }
+    var deleteGroup by remember { mutableStateOf(false) }
+    var pendingMembers by remember { mutableStateOf<Pair<String, List<String>>?>(null) }
+    var person by remember { mutableStateOf<String?>(null) }      // historial de una sola persona
     val context = LocalContext.current
     if (group == null) { onBackSafe(onBack); return }
     val balances = data.balances(groupId)
-    // Historial: cuentas y abonos juntos, lo más reciente arriba.
-    val history: List<Any> = (data.bills.filter { it.groupId == groupId } + data.payments.filter { it.groupId == groupId })
+    val bills = data.bills.filter { it.groupId == groupId }
+    val moves = data.payments.filter { it.groupId == groupId }
+    // Historial: cuentas, pagos y préstamos juntos, lo más reciente arriba.
+    val history: List<Any> = (bills + moves)
         .reversed()
         .sortedByDescending { if (it is SavedBill) it.date else (it as Payment).date }
+        .filter { h ->
+            val p = person ?: return@filter true
+            when (h) {
+                is SavedBill -> h.payer == p || (h.shares[p] ?: 0L) > 0
+                is Payment -> h.from == p || h.to == p
+                else -> true
+            }
+        }
 
     Column(
         Modifier
@@ -174,14 +189,19 @@ fun GroupScreen(data: AppData, groupId: String, onBack: () -> Unit, onNewBill: (
         Button(onClick = { onNewBill(group) }, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
             Text("Nueva cuenta con este grupo", fontWeight = FontWeight.Bold)
         }
+        OutlinedButton(
+            onClick = { editMove = Payment("", group.id, "", "", 0, "", kind = Payment.KIND_LOAN) },
+            modifier = Modifier.fillMaxWidth(),
+        ) { Text("Anotar préstamo") }
 
         Label("Saldos pendientes")
         Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
             Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 balances.forEach { (p, v) ->
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text(p, fontWeight = FontWeight.SemiBold)
+                        // Tocar el nombre muestra solo los movimientos de esa persona.
+                        Column(Modifier.weight(1f).clickable { person = if (person == p) null else p }) {
+                            Text(p, fontWeight = FontWeight.SemiBold, color = if (person == p) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
                             Text(
                                 when {
                                     v > 0 -> "Le deben ${pesos(v)}"
@@ -208,33 +228,81 @@ fun GroupScreen(data: AppData, groupId: String, onBack: () -> Unit, onNewBill: (
             }
         }
 
-        Label("Historial")
-        if (history.isEmpty()) Text("Aún no hay cuentas guardadas en este grupo.", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 14.sp)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.weight(1f)) { Label(if (person != null) "Historial de $person" else "Historial") }
+            if (person != null) TextButton(onClick = { person = null }) { Text("Ver todo") }
+        }
+        if (history.isEmpty()) Text("Aún no hay movimientos.", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 14.sp)
         history.forEach { h ->
             when (h) {
                 is SavedBill -> Row(Modifier.fillMaxWidth().clickable { onEditBill(h) }.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text(h.title, fontWeight = FontWeight.SemiBold)
-                        Text("${h.date} · pagó ${h.payer}" + if (h.settled) " · saldada" else "", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        val mine = person?.let { p -> h.shares[p]?.takeIf { it > 0 }?.let { " · parte de $p ${pesos(it)}" } } ?: ""
+                        Text("${h.date} · pagó ${h.payer}$mine" + if (h.settled) " · saldada" else "", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     Text(pesos(h.total), fontWeight = FontWeight.SemiBold)
                     Text("  ›", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                is Payment -> Row(Modifier.fillMaxWidth().clickable { removePayment = h }.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text("${h.from} le pagó a ${h.to}", fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
-                        Text("${h.date} · abono" + if (h.settled) " · saldado" else "", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                is Payment -> {
+                    val loan = h.kind == Payment.KIND_LOAN
+                    val color = if (loan) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
+                    Row(Modifier.fillMaxWidth().clickable { editMove = h }.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(if (loan) "${h.from} le prestó a ${h.to}" else "${h.from} le pagó a ${h.to}", fontWeight = FontWeight.SemiBold, color = color)
+                            val tag = when (h.kind) {
+                                Payment.KIND_LOAN -> "préstamo"
+                                Payment.KIND_SETTLE -> "quedaron al día"
+                                else -> "abono"
+                            }
+                            Text(
+                                listOf(h.date, tag, h.note).filter { it.isNotBlank() }.joinToString(" · "),
+                                fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Text(pesos(h.amount), fontWeight = FontWeight.SemiBold, color = color)
+                        Text("  ›", color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    Text(pesos(h.amount), fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
                 }
             }
         }
         AdBanner()
     }
 
-    if (edit) GroupDialog(group, onDismiss = { edit = false }, onDelete = { Store.deleteGroup(group.id); edit = false }) { name, members ->
-        Store.saveGroup(group.id, name, members)
+    if (edit) GroupDialog(group, onDismiss = { edit = false }, onDelete = { edit = false; deleteGroup = true }) { name, members ->
+        // Si se quita a alguien con saldo o con movimientos, se pide confirmación.
+        val removed = group.members.filter { it !in members }.filter { m ->
+            (balances[m] ?: 0L) != 0L || bills.any { it.payer == m || m in it.shares } || moves.any { it.from == m || it.to == m }
+        }
+        if (removed.isEmpty()) Store.saveGroup(group.id, name, members) else pendingMembers = name to members
         edit = false
+    }
+    pendingMembers?.let { (name, members) ->
+        val removed = group.members.filter { it !in members }.filter { m ->
+            (balances[m] ?: 0L) != 0L || bills.any { it.payer == m || m in it.shares } || moves.any { it.from == m || it.to == m }
+        }
+        AlertDialog(
+            onDismissRequest = { pendingMembers = null },
+            title = { Text("¿Quitar a ${removed.joinToString(", ")}?") },
+            text = {
+                Text(
+                    removed.joinToString("\n") { m ->
+                        val v = balances[m] ?: 0L
+                        when {
+                            v > 0 -> "$m: le deben ${pesos(v)}"
+                            v < 0 -> "$m: debe ${pesos(-v)}"
+                            else -> "$m: al día, con movimientos en el historial"
+                        }
+                    } + "\n\nSus cuentas y pagos se conservan en el historial y su saldo sigue apareciendo hasta quedar al día.",
+                )
+            },
+            confirmButton = { TextButton(onClick = { Store.saveGroup(group.id, name, members); pendingMembers = null }) { Text("Sí, quitar", color = MaterialTheme.colorScheme.error) } },
+            dismissButton = { TextButton(onClick = { pendingMembers = null }) { Text("Cancelar") } },
+        )
+    }
+    if (deleteGroup) DeleteGroupDialog(group, bills.size + moves.size, balances.values.filter { it > 0 }.sum(), onDismiss = { deleteGroup = false }) {
+        Store.deleteGroup(group.id)
+        deleteGroup = false
     }
     payFrom?.let { from ->
         PaymentDialog(from, balances, onDismiss = { payFrom = null }) { to, amount ->
@@ -242,11 +310,23 @@ fun GroupScreen(data: AppData, groupId: String, onBack: () -> Unit, onNewBill: (
             payFrom = null
         }
     }
+    editMove?.let { move ->
+        MoveDialog(
+            move, (group.members + balances.keys).distinct(),
+            onDismiss = { editMove = null },
+            onDelete = if (move.id.isNotEmpty()) ({ editMove = null; removePayment = move }) else null,
+        ) { from, to, amount, note ->
+            if (move.id.isEmpty()) Store.addPayment(group.id, from, to, amount, Payment.KIND_LOAN, note)
+            else Store.updatePayment(move.copy(from = from, to = to, amount = amount, note = note.trim()))
+            editMove = null
+        }
+    }
     removePayment?.let { pay ->
+        val what = if (pay.kind == Payment.KIND_LOAN) "${pay.from} le prestó ${pesos(pay.amount)} a ${pay.to}." else "${pay.from} le pagó ${pesos(pay.amount)} a ${pay.to}."
         AlertDialog(
             onDismissRequest = { removePayment = null },
-            title = { Text("¿Borrar este pago?") },
-            text = { Text("${pay.from} le pagó ${pesos(pay.amount)} a ${pay.to}. Si lo borras, vuelve a quedar como deuda.") },
+            title = { Text(if (pay.kind == Payment.KIND_LOAN) "¿Borrar este préstamo?" else "¿Borrar este pago?") },
+            text = { Text("$what Los saldos se recalculan como si no hubiera pasado.") },
             confirmButton = { TextButton(onClick = { Store.deletePayment(pay.id); removePayment = null }) { Text("Borrar", color = MaterialTheme.colorScheme.error) } },
             dismissButton = { TextButton(onClick = { removePayment = null }) { Text("Cancelar") } },
         )
@@ -254,8 +334,8 @@ fun GroupScreen(data: AppData, groupId: String, onBack: () -> Unit, onNewBill: (
     if (confirmSettle) AlertDialog(
         onDismissRequest = { confirmSettle = false },
         title = { Text("¿Ya todos pagaron?") },
-        text = { Text("Los saldos de ${group.name} vuelven a cero. El historial se conserva.") },
-        confirmButton = { TextButton(onClick = { Store.settleGroup(group.id); confirmSettle = false }) { Text("Sí, saldar") } },
+        text = { Text("Se anotan los pagos que dejan a todos al día. Quedan en el historial: si fue un error, los puedes editar o borrar.") },
+        confirmButton = { TextButton(onClick = { Store.settleGroup(group.id); confirmSettle = false }) { Text("Sí, todos al día") } },
         dismissButton = { TextButton(onClick = { confirmSettle = false }) { Text("Cancelar") } },
     )
 }
@@ -264,10 +344,13 @@ fun GroupScreen(data: AppData, groupId: String, onBack: () -> Unit, onNewBill: (
 private fun remind(context: android.content.Context, data: AppData, group: Group, debtor: String, owed: Long, balances: Map<String, Long>) {
     val bills = data.bills
         .filter { it.groupId == group.id && !it.settled && it.payer != debtor && (it.shares[debtor] ?: 0L) > 0 }
-        .sortedBy { it.date }
         .map { Triple(it.title, it.date, it.shares.getValue(debtor)) }
-    val paid = data.payments.filter { it.groupId == group.id && !it.settled && it.from == debtor }.sumOf { it.amount }
-    val text = Reminder.text(debtor, owed, Ledger.suggestedPayee(balances, debtor), group.name, bills, paid, data.settings.payKey, ::pesos)
+    val moves = data.payments.filter { it.groupId == group.id && !it.settled }
+    val loans = moves.filter { it.kind == Payment.KIND_LOAN && it.to == debtor }
+        .map { Triple(if (it.note.isNotBlank()) "Préstamo: ${it.note}" else "Préstamo de ${it.from}", it.date, it.amount) }
+    val paid = moves.filter { it.kind != Payment.KIND_LOAN && it.from == debtor }.sumOf { it.amount }
+    val lines = (bills + loans).sortedBy { it.second }
+    val text = Reminder.text(debtor, owed, Ledger.suggestedPayee(balances, debtor), group.name, lines, paid, data.settings.payKey, ::pesos)
     val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
         type = "text/plain"
         putExtra(android.content.Intent.EXTRA_TEXT, text)
@@ -278,6 +361,88 @@ private fun remind(context: android.content.Context, data: AppData, group: Group
     } catch (e: android.content.ActivityNotFoundException) {
         context.startActivity(android.content.Intent.createChooser(send, "Cobrar a $debtor"))
     }
+}
+
+/** Préstamo nuevo, o editar un préstamo o pago ya anotado. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun MoveDialog(move: Payment, members: List<String>, onDismiss: () -> Unit, onDelete: (() -> Unit)?, onSave: (String, String, Long, String) -> Unit) {
+    val loan = move.kind == Payment.KIND_LOAN
+    var from by remember { mutableStateOf(move.from) }
+    var to by remember { mutableStateOf(move.to) }
+    var amount by remember { mutableStateOf(move.amount) }
+    var note by remember { mutableStateOf(move.note) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                when {
+                    move.id.isEmpty() -> "Anotar préstamo"
+                    loan -> "Editar préstamo"
+                    else -> "Editar pago"
+                },
+            )
+        },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(if (loan) "¿Quién prestó?" else "¿Quién pagó?", fontSize = 14.sp)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    members.forEach { m -> FilterChip(selected = from == m, onClick = { from = m; if (to == m) to = "" }, label = { Text(m) }) }
+                }
+                Text(if (loan) "¿A quién le prestó?" else "¿A quién le pagó?", fontSize = 14.sp)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    members.filter { it != from }.forEach { m -> FilterChip(selected = to == m, onClick = { to = m }, label = { Text(m) }) }
+                }
+                OutlinedTextField(
+                    value = if (amount == 0L) "" else amount.toString(),
+                    onValueChange = { t -> amount = t.filter(Char::isDigit).take(10).toLongOrNull() ?: 0L },
+                    label = { Text("Cuánto") }, singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    supportingText = { Text(pesos(amount)) },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = note, onValueChange = { note = it.take(60) },
+                    label = { Text("Nota (opcional): taxi, mercado…") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                )
+                onDelete?.let { TextButton(onClick = it) { Text(if (loan) "Borrar préstamo" else "Borrar pago", color = MaterialTheme.colorScheme.error) } }
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = from.isNotEmpty() && to.isNotEmpty() && from != to && amount > 0, onClick = { onSave(from, to, amount, note) }) { Text("Guardar") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } },
+    )
+}
+
+/** Borrar un grupo con cuentas pide escribir su nombre: así no se pierde por un toque. */
+@Composable
+private fun DeleteGroupDialog(group: Group, entries: Int, pending: Long, onDismiss: () -> Unit, onConfirm: () -> Unit) {
+    var typed by remember { mutableStateOf("") }
+    val needsTyping = entries > 0
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("¿Borrar ${group.name}?") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    if (needsTyping) "Se borran sus $entries movimientos (cuentas, pagos y préstamos)" +
+                        (if (pending > 0) " y ${pesos(pending)} pendientes por cobrar" else "") + ". No se puede deshacer."
+                    else "El grupo no tiene cuentas guardadas.",
+                )
+                if (needsTyping) OutlinedTextField(
+                    value = typed, onValueChange = { typed = it },
+                    label = { Text("Escribe \"${group.name}\" para confirmar") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = !needsTyping || typed.trim().equals(group.name.trim(), ignoreCase = true), onClick = onConfirm) {
+                Text("Borrar grupo", color = MaterialTheme.colorScheme.error)
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } },
+    )
 }
 
 /** Registrar que `from` pagó: a quién y cuánto (puede ser solo una parte). */

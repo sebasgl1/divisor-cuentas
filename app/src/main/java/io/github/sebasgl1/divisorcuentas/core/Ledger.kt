@@ -25,4 +25,24 @@ object Ledger {
     /** A quién le debería pagar `debtor`: a quien más le deben (sin contarse a sí mismo). */
     fun suggestedPayee(balances: Map<String, Long>, debtor: String): String? =
         balances.filter { it.key != debtor && it.value > 0 }.maxByOrNull { it.value }?.key
+
+    /**
+     * Pagos mínimos para dejar a todos en cero: cada quien que debe le paga a quien le deben,
+     * empezando por las deudas más grandes.
+     */
+    fun settleUp(balances: Map<String, Long>): List<LedgerPayment> {
+        val debtors = balances.filter { it.value < 0 }.map { it.key to -it.value }.sortedByDescending { it.second }.toMutableList()
+        val creditors = balances.filter { it.value > 0 }.map { it.key to it.value }.sortedByDescending { it.second }.toMutableList()
+        val out = mutableListOf<LedgerPayment>()
+        var i = 0; var j = 0
+        while (i < debtors.size && j < creditors.size) {
+            val (d, owe) = debtors[i]; val (c, due) = creditors[j]
+            val x = minOf(owe, due)
+            out += LedgerPayment(d, c, x)
+            debtors[i] = d to owe - x; creditors[j] = c to due - x
+            if (debtors[i].second == 0L) i++
+            if (creditors[j].second == 0L) j++
+        }
+        return out
+    }
 }
