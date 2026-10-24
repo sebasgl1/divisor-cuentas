@@ -63,4 +63,24 @@ fun main() {
     val r4 = Splitter.split(SplitInput(listOf("A", "B"), listOf(Item(1, "Cerveza", 20000, setOf("A")), Item(2, "Bandeja", 80000, setOf("B"))),
         TipMode.INCLUDED, tipIncluded = 10000, taxesAdded = 8000))
     check(r4.shares.sumOf { it.total } == 118000L, "con impuesto aparte, entre todos pagan exactamente 118.000")
+
+    // ---- Parejo: lo mismo consumido, lo mismo pagado; quien pagó absorbe los pesos sueltos ----
+    val siete = listOf("Sebas", "Adri", "Santi", "Angie", "Kathe", "Pipe", "Andres")
+    val r5 = Splitter.split(SplitInput(siete, listOf(Item(1, "Picada", 15650, siete.toSet())), TipMode.PERCENT, 10, payer = "Sebas"))
+    r5.shares.forEach { println("   ${it.name}: consumo ${it.consumed} + propina ${it.tip} = ${it.total}") }
+    check(r5.shares.drop(1).map { it.total }.toSet().size == 1, "los 6 que no pagaron pagan exactamente lo mismo")
+    check(r5.shares.drop(1).map { it.consumed }.toSet().size == 1 && r5.shares.drop(1).map { it.tip }.toSet().size == 1, "consumo y propina también iguales")
+    check(r5.shares.sumOf { it.total } == r5.billTotal, "y entre todos suman exactamente el total")
+    check(r5.shares.all { s -> s.lines.sumOf { it.second } == s.consumed }, "el detalle de cada uno cuadra con su consumo")
+
+    // Con productos sin asignar, la propina de esos productos no se le carga a los demás
+    val r6 = Splitter.split(SplitInput(siete, listOf(Item(1, "Picada", 15650, siete.toSet()), Item(2, "Resto", 380000)), TipMode.PERCENT, 10, payer = "Sebas"))
+    r6.shares.forEach { println("   ${it.name}: ${it.consumed} + ${it.tip} = ${it.total}") }
+    check(r6.shares.all { it.tip in 220L..230L }, "propina de cada uno = 10% de su consumo, no la de toda la cuenta")
+
+    // Con impuesto aparte y quien pagó sin parte en un producto
+    val r7 = Splitter.split(SplitInput(listOf("A", "B", "C"), listOf(Item(1, "X", 10000, setOf("B", "C")), Item(2, "Y", 10001, setOf("A", "B", "C"))),
+        TipMode.INCLUDED, tipIncluded = 2001, taxesAdded = 1601, payer = "A"))
+    check(r7.shares.sumOf { it.total } == r7.billTotal, "impuesto + propina + pesos sueltos: todo cuadra")
+    check(r7.shares[1].total == r7.shares[2].total, "B y C consumieron lo mismo: pagan lo mismo")
 }

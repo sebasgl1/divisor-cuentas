@@ -6,7 +6,7 @@ App Android para dividir la cuenta entre amigos: foto a la cuenta, cada quien ma
 - Foto a la cuenta (o desde la galería): el texto se lee en el mismo teléfono y se convierten las filas en productos con precio.
 - Detecta la propina que ya trae la cuenta y si el impoconsumo viene incluido o se cobra aparte.
 - Productos a mano, siempre gratis.
-- Cada producto se marca para una o varias personas; lo compartido se divide en partes iguales sin perder pesos.
+- Cada producto se marca para una o varias personas; lo compartido se divide en partes iguales sin perder pesos. Quien consumió lo mismo paga exactamente lo mismo: los pesos sueltos los absorbe quien pagó.
 - Propina por porcentaje o la que ya viene; se reparte según lo que consumió cada uno.
 - Redondeo opcional a $100 o $1.000.
 - Grupos guardados, saldos pendientes ("le deben / debe") e historial.
@@ -14,7 +14,7 @@ App Android para dividir la cuenta entre amigos: foto a la cuenta, cada quien ma
 - Un escaneo gratis al día; el siguiente pide un video (por ahora el video es un espacio reservado).
 
 ## Pruebas de la lógica
-`coretest/Main.kt` prueba la división y el lector de cuentas (16 casos).
+`coretest/Main.kt` prueba la división y el lector de cuentas (23 casos).
 
 ## Cómo obtener el APK
 Cada push a `main` compila la app en GitHub Actions. En **Actions**, abre la última ejecución y descarga `divisor-cuentas-debug`.

@@ -18,6 +18,7 @@ data class SplitInput(
     val tipIncluded: Long = 0,         // si la cuenta ya la trae (valor en pesos)
     val roundTo: Long = 0,             // 0 = sin redondeo; 100 o 1000 = redondear hacia arriba
     val taxesAdded: Long = 0,          // impuestos cobrados aparte del precio de los productos
+    val payer: String = "",            // quien pagó: absorbe los pesos sueltos para que los demás paguen parejo
 )
 
 data class PersonShare(
@@ -42,39 +43,87 @@ data class SplitResult(
 object Splitter {
 
     fun split(input: SplitInput): SplitResult {
-        val consumed = linkedMapOf<String, Long>()
+        val people = input.people
+        val exactConsumed = linkedMapOf<String, Double>()
         val lines = linkedMapOf<String, MutableList<Pair<String, Long>>>()
-        input.people.forEach { consumed[it] = 0L; lines[it] = mutableListOf() }
+        people.forEach { exactConsumed[it] = 0.0; lines[it] = mutableListOf() }
 
         val unassigned = mutableListOf<Item>()
+        var assigned = 0L
         for (item in input.items) {
-            val who = input.people.filter { it in item.people }
+            val who = people.filter { it in item.people }
             if (who.isEmpty()) { unassigned += item; continue }
-            divide(item.price, who.size).forEachIndexed { i, part ->
+            assigned += item.price
+            val label = if (who.size > 1) "${item.name} (÷${who.size})" else item.name
+            linePartsFor(item.price, who, input.payer).forEachIndexed { i, part ->
                 val p = who[i]
-                consumed[p] = consumed.getValue(p) + part
-                val label = if (who.size > 1) "${item.name} (÷${who.size})" else item.name
+                exactConsumed[p] = exactConsumed.getValue(p) + item.price.toDouble() / who.size
                 lines.getValue(p) += label to part
             }
         }
 
         val subtotal = input.items.sumOf { it.price }
-        val assigned = consumed.values.sum()
         val tip = when (input.tipMode) {
             TipMode.INCLUDED -> input.tipIncluded
             TipMode.PERCENT -> Math.round(subtotal * input.tipPercent / 100.0)
         }
-        // La propina se reparte en proporción a lo que consumió cada uno.
-        val weights = input.people.map { consumed.getValue(it) }
-        val tipParts = proportional(tip, weights, assigned)
-        val taxParts = proportional(input.taxesAdded, weights, assigned)
+        val taxes = input.taxesAdded
+        // Propina e impuestos se reparten según lo que consumió cada uno, sobre el total de la cuenta:
+        // si faltan productos por asignar, su parte de la propina también queda pendiente.
+        fun shareOf(amount: Long, c: Double) = if (subtotal <= 0) 0.0 else amount * c / subtotal
+        fun assignedPart(amount: Long) =
+            if (assigned == subtotal) amount else if (subtotal <= 0) 0L else Math.round(amount.toDouble() * assigned / subtotal)
+        val tipAssigned = assignedPart(tip)
+        val taxAssigned = assignedPart(taxes)
 
-        val shares = input.people.mapIndexed { i, p ->
-            val raw = consumed.getValue(p) + tipParts[i] + taxParts[i]
-            PersonShare(p, consumed.getValue(p), tipParts[i], taxParts[i], roundUp(raw, input.roundTo), lines.getValue(p))
+        val exactC = people.map { exactConsumed.getValue(it) }
+        val exactTax = exactC.map { shareOf(taxes, it) }
+        val exactTotal = exactC.indices.map { exactC[it] + shareOf(tip, exactC[it]) + exactTax[it] }
+
+        val consumedParts = apportion(assigned, exactC, people, input.payer)
+        val taxParts = apportion(taxAssigned, exactTax, people, input.payer)
+        val totalParts =
+            if (tip == 0L) consumedParts.indices.map { consumedParts[it] + taxParts[it] }
+            else apportion(assigned + tipAssigned + taxAssigned, exactTotal, people, input.payer)
+
+        val shares = people.mapIndexed { i, p ->
+            val raw = totalParts[i]
+            PersonShare(p, consumedParts[i], raw - consumedParts[i] - taxParts[i], taxParts[i], roundUp(raw, input.roundTo), lines.getValue(p))
         }
-        val billTotal = subtotal + input.taxesAdded + tip
-        return SplitResult(shares, subtotal, tip, input.taxesAdded, billTotal, shares.sumOf { it.total }, unassigned)
+        val billTotal = subtotal + taxes + tip
+        return SplitResult(shares, subtotal, tip, taxes, billTotal, shares.sumOf { it.total }, unassigned)
+    }
+
+    /**
+     * Convierte valores exactos (con decimales) en pesos enteros que suman exactamente `target`.
+     * Si quien pagó tiene parte, los demás se redondean al peso más cercano y él absorbe la diferencia:
+     * así quienes consumieron lo mismo pagan exactamente lo mismo.
+     */
+    fun apportion(target: Long, exact: List<Double>, people: List<String>, payer: String): List<Long> {
+        val absorber = people.indexOf(payer)
+        if (absorber >= 0 && exact[absorber] > 0.0) {
+            val parts = exact.map { Math.round(it) }.toMutableList()
+            parts[absorber] = 0
+            parts[absorber] = target - parts.sum()
+            return parts
+        }
+        val floors = exact.map { kotlin.math.floor(it).toLong() }.toMutableList()
+        var left = target - floors.sum()
+        exact.indices.sortedByDescending { exact[it] - floors[it] }.forEach { i ->
+            if (left > 0) { floors[i] += 1; left-- }
+        }
+        return floors
+    }
+
+    /** Parte de un producto para cada quien (solo para el detalle). Quien pagó absorbe los pesos sueltos. */
+    private fun linePartsFor(price: Long, who: List<String>, payer: String): List<Long> {
+        val absorber = who.indexOf(payer)
+        if (absorber < 0 || who.size == 1) return divide(price, who.size)
+        val n = who.size
+        val parts = MutableList(n) { (2 * price + n) / (2 * n) }
+        parts[absorber] = 0
+        parts[absorber] = price - parts.sum()
+        return parts
     }
 
     /** Divide un valor en n partes enteras que suman exactamente el valor. */
@@ -82,18 +131,6 @@ object Splitter {
         val base = amount / n
         val rest = (amount % n).toInt()
         return List(n) { i -> base + if (i < rest) 1 else 0 }
-    }
-
-    /** Reparte `amount` según pesos, sin perder ni sobrar pesos. */
-    fun proportional(amount: Long, weights: List<Long>, totalWeight: Long): List<Long> {
-        if (totalWeight <= 0 || amount == 0L) return weights.map { 0L }
-        val exact = weights.map { amount.toDouble() * it / totalWeight }
-        val floors = exact.map { kotlin.math.floor(it).toLong() }.toMutableList()
-        var left = amount - floors.sum()
-        exact.indices.sortedByDescending { exact[it] - floors[it] }.forEach { i ->
-            if (left > 0) { floors[i] += 1; left-- }
-        }
-        return floors
     }
 
     fun roundUp(value: Long, step: Long): Long =

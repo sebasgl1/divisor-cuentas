@@ -84,7 +84,7 @@ class Draft(groupId: String?, title: String, people: List<String>) {
 
     fun newId() = nextId++
 
-    fun input() = SplitInput(people.toList(), items.toList(), tipMode, tipPercent, tipIncluded, roundTo, taxesAdded)
+    fun input() = SplitInput(people.toList(), items.toList(), tipMode, tipPercent, tipIncluded, roundTo, taxesAdded, payer)
 
     fun applyScan(r: ParsedReceipt) {
         r.items.forEach { p ->
