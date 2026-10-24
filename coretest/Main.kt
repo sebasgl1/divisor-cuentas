@@ -104,4 +104,11 @@ fun main() {
     check(!AdPolicy.canShowInterstitial(t0 + 3 * dia, t0, t0 + 3 * dia - 3 * h, 0), "si salió hace 3 horas, no vuelve a salir")
     check(AdPolicy.canShowInterstitial(t0 + 3 * dia, t0, t0 + 3 * dia - 4 * h, 0), "después de 4 horas sí")
     check(!AdPolicy.canShowInterstitial(t0 + 3 * dia, t0, 0, t0 + 3 * dia + h), "con 24 horas sin anuncios, no sale")
+
+    // ---- Mensaje para cobrar ----
+    val msg = Reminder.text("Adri", 15000, "Sebas", "Amigos", listOf(Triple("Asado", "2026-10-20", 25000L)), 10000, "@sebas", { "$" + it })
+    println(msg.prependIndent("   "))
+    check(msg.contains("Hola Adri") && msg.contains("\$15000 para Sebas") && msg.contains("Asado") && msg.contains("−\$10000") && msg.contains("@sebas"),
+        "el mensaje dice cuánto debe, a quién, el detalle, lo abonado y la llave")
+    check(!Reminder.text("Adri", 5, null, "G", emptyList(), 0, "", { "$" + it }).contains("Llave"), "sin llave guardada no la menciona")
 }

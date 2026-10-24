@@ -10,6 +10,7 @@ App Android para dividir la cuenta entre amigos: foto a la cuenta, cada quien ma
 - Propina por porcentaje o la que ya viene; se reparte según lo que consumió cada uno.
 - Redondeo opcional a $100 o $1.000.
 - Grupos guardados, saldos pendientes ("le deben / debe") e historial.
+- Cobrar por WhatsApp: botón "Cobrar" junto a quien debe; manda cuánto debe, a quién, el detalle de las cuentas, lo abonado y la llave.
 - Pagos por persona: botón "Pagó" junto a quien debe, con abono parcial y a quién le pagó. Los pagos salen en el historial y se pueden borrar.
 - Las cuentas guardadas se abren desde el historial para editarlas o borrarlas (las guardadas antes de esta versión se abren con la parte de cada uno).
 - Compartir por WhatsApp con la llave Bre-B o Nequi para cobrar.
@@ -19,7 +20,7 @@ App Android para dividir la cuenta entre amigos: foto a la cuenta, cada quien ma
   "sin anuncios por 24 horas" a cambio de un video; aviso de consentimiento de Google (UMP). Nada de anuncios al abrir la app.
 
 ## Pruebas de la lógica
-`coretest/Main.kt` prueba la división, el lector de cuentas, los saldos con abonos y las reglas de anuncios (33 casos).
+`coretest/Main.kt` prueba la división, el lector de cuentas, los saldos con abonos y las reglas de anuncios y el mensaje de cobro (35 casos).
 
 ## Cómo obtener el APK
 Cada push a `main` compila la app en GitHub Actions y la publica como versión descargable.

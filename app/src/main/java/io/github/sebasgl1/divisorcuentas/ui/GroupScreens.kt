@@ -40,6 +40,7 @@ import io.github.sebasgl1.divisorcuentas.ads.AdBanner
 import io.github.sebasgl1.divisorcuentas.ads.Ads
 import io.github.sebasgl1.divisorcuentas.core.AdPolicy
 import io.github.sebasgl1.divisorcuentas.core.Ledger
+import io.github.sebasgl1.divisorcuentas.core.Reminder
 import androidx.compose.ui.platform.LocalContext
 import io.github.sebasgl1.divisorcuentas.data.AppData
 import io.github.sebasgl1.divisorcuentas.data.Payment
@@ -147,6 +148,7 @@ fun GroupScreen(data: AppData, groupId: String, onBack: () -> Unit, onNewBill: (
     var confirmSettle by remember { mutableStateOf(false) }
     var payFrom by remember { mutableStateOf<String?>(null) }
     var removePayment by remember { mutableStateOf<Payment?>(null) }
+    val context = LocalContext.current
     if (group == null) { onBackSafe(onBack); return }
     val balances = data.balances(groupId)
     // Historial: cuentas y abonos juntos, lo más reciente arriba.
@@ -178,21 +180,25 @@ fun GroupScreen(data: AppData, groupId: String, onBack: () -> Unit, onNewBill: (
             Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 balances.forEach { (p, v) ->
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(p, modifier = Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
-                        Text(
-                            when {
-                                v > 0 -> "Le deben ${pesos(v)}"
-                                v < 0 -> "Debe ${pesos(-v)}"
-                                else -> "Al día"
-                            },
-                            color = when {
-                                v > 0 -> MaterialTheme.colorScheme.primary
-                                v < 0 -> MaterialTheme.colorScheme.error
-                                else -> MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                        )
+                        Column(Modifier.weight(1f)) {
+                            Text(p, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                when {
+                                    v > 0 -> "Le deben ${pesos(v)}"
+                                    v < 0 -> "Debe ${pesos(-v)}"
+                                    else -> "Al día"
+                                },
+                                color = when {
+                                    v > 0 -> MaterialTheme.colorScheme.primary
+                                    v < 0 -> MaterialTheme.colorScheme.error
+                                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                fontSize = 14.sp,
+                            )
+                        }
                         if (v < 0 && balances.values.any { it > 0 }) {
                             TextButton(onClick = { payFrom = p }) { Text("Pagó") }
+                            TextButton(onClick = { remind(context, data, group, p, -v, balances) }) { Text("Cobrar") }
                         }
                     }
                 }
@@ -252,6 +258,26 @@ fun GroupScreen(data: AppData, groupId: String, onBack: () -> Unit, onNewBill: (
         confirmButton = { TextButton(onClick = { Store.settleGroup(group.id); confirmSettle = false }) { Text("Sí, saldar") } },
         dismissButton = { TextButton(onClick = { confirmSettle = false }) { Text("Cancelar") } },
     )
+}
+
+/** Abre WhatsApp (o el menú de compartir) con el mensaje para cobrarle a `debtor`. */
+private fun remind(context: android.content.Context, data: AppData, group: Group, debtor: String, owed: Long, balances: Map<String, Long>) {
+    val bills = data.bills
+        .filter { it.groupId == group.id && !it.settled && it.payer != debtor && (it.shares[debtor] ?: 0L) > 0 }
+        .sortedBy { it.date }
+        .map { Triple(it.title, it.date, it.shares.getValue(debtor)) }
+    val paid = data.payments.filter { it.groupId == group.id && !it.settled && it.from == debtor }.sumOf { it.amount }
+    val text = Reminder.text(debtor, owed, Ledger.suggestedPayee(balances, debtor), group.name, bills, paid, data.settings.payKey, ::pesos)
+    val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+        type = "text/plain"
+        putExtra(android.content.Intent.EXTRA_TEXT, text)
+    }
+    val whatsapp = android.content.Intent(send).setPackage("com.whatsapp")
+    try {
+        context.startActivity(whatsapp)
+    } catch (e: android.content.ActivityNotFoundException) {
+        context.startActivity(android.content.Intent.createChooser(send, "Cobrar a $debtor"))
+    }
 }
 
 /** Registrar que `from` pagó: a quién y cuánto (puede ser solo una parte). */
