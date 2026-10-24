@@ -7,6 +7,7 @@ App Android para dividir la cuenta entre amigos: foto a la cuenta, cada quien ma
 - Detecta la propina que ya trae la cuenta y si el impoconsumo viene incluido o se cobra aparte.
 - Productos a mano, siempre gratis.
 - Cada producto se marca para una o varias personas; lo compartido se divide en partes iguales sin perder pesos. Quien consumió lo mismo paga exactamente lo mismo: los pesos sueltos los absorbe quien pagó.
+- Partes desiguales: al tocar un producto compartido, "¿Partes desiguales?" permite dar más partes a alguien (ej. Sebas ×2, Adri ×1). La pantalla principal no cambia.
 - Propina por porcentaje o la que ya viene; se reparte según lo que consumió cada uno.
 - Redondeo opcional a $100 o $1.000.
 - Grupos guardados, saldos pendientes ("le deben / debe") e historial.
@@ -20,7 +21,7 @@ App Android para dividir la cuenta entre amigos: foto a la cuenta, cada quien ma
   "sin anuncios por 24 horas" a cambio de un video; aviso de consentimiento de Google (UMP). Nada de anuncios al abrir la app.
 
 ## Pruebas de la lógica
-`coretest/Main.kt` prueba la división, el lector de cuentas, los saldos con abonos y las reglas de anuncios y el mensaje de cobro (35 casos).
+`coretest/Main.kt` prueba la división, el lector de cuentas, los saldos con abonos y las partes desiguales, las reglas de anuncios y el mensaje de cobro (39 casos).
 
 ## Cómo obtener el APK
 Cada push a `main` compila la app en GitHub Actions y la publica como versión descargable.

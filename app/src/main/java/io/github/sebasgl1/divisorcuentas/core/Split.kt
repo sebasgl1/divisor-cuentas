@@ -6,7 +6,10 @@ data class Item(
     val name: String,
     val price: Long,
     val people: Set<String> = emptySet(), // quiénes lo consumieron; si son varios, se divide entre ellos
-)
+    val weights: Map<String, Int> = emptyMap(), // partes de cada uno (si no aparece, 1 parte)
+) {
+    fun weightOf(person: String): Int = (weights[person] ?: 1).coerceAtLeast(1)
+}
 
 enum class TipMode { PERCENT, INCLUDED }
 
@@ -54,10 +57,18 @@ object Splitter {
             val who = people.filter { it in item.people }
             if (who.isEmpty()) { unassigned += item; continue }
             assigned += item.price
-            val label = if (who.size > 1) "${item.name} (÷${who.size})" else item.name
-            linePartsFor(item.price, who, input.payer).forEachIndexed { i, part ->
+            val w = who.map { item.weightOf(it) }
+            val totalW = w.sum()
+            val equal = w.all { it == 1 }
+            val exact = w.map { item.price.toDouble() * it / totalW }
+            apportion(item.price, exact, who, input.payer).forEachIndexed { i, part ->
                 val p = who[i]
-                exactConsumed[p] = exactConsumed.getValue(p) + item.price.toDouble() / who.size
+                exactConsumed[p] = exactConsumed.getValue(p) + exact[i]
+                val label = when {
+                    who.size == 1 -> item.name
+                    equal -> "${item.name} (÷${who.size})"
+                    else -> "${item.name} (${w[i]}/$totalW)"
+                }
                 lines.getValue(p) += label to part
             }
         }
@@ -113,17 +124,6 @@ object Splitter {
             if (left > 0) { floors[i] += 1; left-- }
         }
         return floors
-    }
-
-    /** Parte de un producto para cada quien (solo para el detalle). Quien pagó absorbe los pesos sueltos. */
-    private fun linePartsFor(price: Long, who: List<String>, payer: String): List<Long> {
-        val absorber = who.indexOf(payer)
-        if (absorber < 0 || who.size == 1) return divide(price, who.size)
-        val n = who.size
-        val parts = MutableList(n) { (2 * price + n) / (2 * n) }
-        parts[absorber] = 0
-        parts[absorber] = price - parts.sum()
-        return parts
     }
 
     /** Divide un valor en n partes enteras que suman exactamente el valor. */

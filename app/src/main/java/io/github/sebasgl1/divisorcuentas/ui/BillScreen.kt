@@ -91,7 +91,7 @@ class Draft(groupId: String?, title: String, people: List<String>, val editingId
 
     fun toDetail() = BillDetail(
         people.toList(),
-        items.map { SavedItem(it.name, it.price, people.filter { p -> p in it.people }) },
+        items.map { SavedItem(it.name, it.price, people.filter { p -> p in it.people }, it.weights) },
         tipMode.name, tipPercent, tipIncluded, taxesAdded, roundTo,
     )
 
@@ -101,7 +101,7 @@ class Draft(groupId: String?, title: String, people: List<String>, val editingId
             val d = bill.detail
             val draft = Draft(bill.groupId, bill.title, d?.people ?: bill.shares.keys.toList(), editingId = bill.id)
             if (d != null) {
-                d.items.forEach { draft.items += Item(draft.newId(), it.name, it.price, it.people.toSet()) }
+                d.items.forEach { draft.items += Item(draft.newId(), it.name, it.price, it.people.toSet(), it.weights) }
                 draft.tipMode = runCatching { TipMode.valueOf(d.tipMode) }.getOrDefault(TipMode.PERCENT)
                 draft.tipPercent = d.tipPercent
                 draft.tipIncluded = d.tipIncluded
@@ -131,14 +131,15 @@ class Draft(groupId: String?, title: String, people: List<String>, val editingId
         val i = items.indexOfFirst { it.id == itemId }
         if (i < 0) return
         val it = items[i]
-        items[i] = it.copy(people = if (person in it.people) it.people - person else it.people + person)
+        items[i] = if (person in it.people) it.copy(people = it.people - person, weights = it.weights - person)
+        else it.copy(people = it.people + person)
     }
 
     fun toggleAll(itemId: Long) {
         val i = items.indexOfFirst { it.id == itemId }
         if (i < 0) return
         val it = items[i]
-        items[i] = it.copy(people = if (it.people.containsAll(people)) emptySet() else people.toSet())
+        items[i] = if (it.people.containsAll(people)) it.copy(people = emptySet(), weights = emptyMap()) else it.copy(people = people.toSet())
     }
 
     /** Carga las personas de un grupo; conserva a los invitados que ya se habían agregado (menos "Yo"). */
@@ -158,7 +159,10 @@ class Draft(groupId: String?, title: String, people: List<String>, val editingId
     }
 
     private fun cleanUp() {
-        for (i in items.indices) items[i] = items[i].copy(people = items[i].people.filter { it in people }.toSet())
+        for (i in items.indices) items[i] = items[i].copy(
+            people = items[i].people.filter { it in people }.toSet(),
+            weights = items[i].weights.filterKeys { it in people },
+        )
         if (payer !in people) payer = people.firstOrNull() ?: ""
     }
 }
@@ -268,7 +272,11 @@ fun BillScreen(draft: Draft, data: AppData, onBack: () -> Unit, onSaved: (String
                             onClick = { draft.toggleAll(item.id) }, label = { Text("Todos") },
                         )
                         draft.people.forEach { p ->
-                            FilterChip(selected = p in item.people, onClick = { draft.toggle(item.id, p) }, label = { Text(p) })
+                            val w = item.weightOf(p)
+                            FilterChip(
+                                selected = p in item.people, onClick = { draft.toggle(item.id, p) },
+                                label = { Text(if (p in item.people && w > 1) "$p ×$w" else p) },
+                            )
                         }
                     }
                 }
@@ -409,13 +417,14 @@ fun BillScreen(draft: Draft, data: AppData, onBack: () -> Unit, onSaved: (String
     editItem?.let { item ->
         ItemDialog(
             item = item,
+            people = draft.people.toList(),
             onDismiss = { editItem = null },
             onDelete = if (item.id != 0L) ({ draft.items.removeAll { it.id == item.id }; editItem = null }) else null,
-        ) { name, price ->
+        ) { name, price, weights ->
             if (item.id == 0L) draft.items += Item(draft.newId(), name, price)
             else {
                 val i = draft.items.indexOfFirst { it.id == item.id }
-                if (i >= 0) draft.items[i] = draft.items[i].copy(name = name, price = price)
+                if (i >= 0) draft.items[i] = draft.items[i].copy(name = name, price = price, weights = weights)
             }
             editItem = null
         }
@@ -524,9 +533,12 @@ private fun MoneyField(label: String, value: Long, onChange: (Long) -> Unit) {
 }
 
 @Composable
-private fun ItemDialog(item: Item, onDismiss: () -> Unit, onDelete: (() -> Unit)?, onSave: (String, Long) -> Unit) {
+private fun ItemDialog(item: Item, people: List<String>, onDismiss: () -> Unit, onDelete: (() -> Unit)?, onSave: (String, Long, Map<String, Int>) -> Unit) {
     var name by remember { mutableStateOf(item.name) }
     var price by remember { mutableStateOf(item.price) }
+    val sharedBy = people.filter { it in item.people }
+    val weights = remember { androidx.compose.runtime.mutableStateMapOf<String, Int>().apply { sharedBy.forEach { put(it, item.weightOf(it)) } } }
+    var showParts by remember { mutableStateOf(weights.values.any { it > 1 }) }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(if (item.id == 0L) "Agregar producto" else "Editar producto") },
@@ -534,10 +546,35 @@ private fun ItemDialog(item: Item, onDismiss: () -> Unit, onDelete: (() -> Unit)
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Producto") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 MoneyField("Precio", price) { price = it }
+                // Partes desiguales: solo aparece si el producto ya está repartido entre 2 o más.
+                if (sharedBy.size >= 2) {
+                    if (!showParts) {
+                        TextButton(onClick = { showParts = true }) { Text("¿Partes desiguales?") }
+                    } else {
+                        val total = weights.values.sum().coerceAtLeast(1)
+                        Text("Partes de cada uno", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        sharedBy.forEach { p ->
+                            val w = weights[p] ?: 1
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(p, fontWeight = FontWeight.SemiBold)
+                                    Text(pesos(price * w / total), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                TextButton(enabled = w > 1, onClick = { weights[p] = w - 1 }) { Text("−", fontSize = 20.sp) }
+                                Text("$w", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                                TextButton(enabled = w < 20, onClick = { weights[p] = w + 1 }) { Text("+", fontSize = 20.sp) }
+                            }
+                        }
+                    }
+                }
                 onDelete?.let { del -> TextButton(onClick = del) { Text("Eliminar producto", color = MaterialTheme.colorScheme.error) } }
             }
         },
-        confirmButton = { TextButton(enabled = name.isNotBlank() && price > 0, onClick = { onSave(name.trim(), price) }) { Text("Guardar") } },
+        confirmButton = {
+            TextButton(enabled = name.isNotBlank() && price > 0, onClick = {
+                onSave(name.trim(), price, weights.filterValues { it > 1 }.toMap())
+            }) { Text("Guardar") }
+        },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } },
     )
 }

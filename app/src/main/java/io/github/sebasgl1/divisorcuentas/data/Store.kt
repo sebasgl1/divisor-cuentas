@@ -31,7 +31,7 @@ data class SavedBill(
 )
 
 @Serializable
-data class SavedItem(val name: String, val price: Long, val people: List<String>)
+data class SavedItem(val name: String, val price: Long, val people: List<String>, val weights: Map<String, Int> = emptyMap())
 
 @Serializable
 data class BillDetail(

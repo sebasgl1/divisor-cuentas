@@ -111,4 +111,13 @@ fun main() {
     check(msg.contains("Hola Adri") && msg.contains("\$15000 para Sebas") && msg.contains("Asado") && msg.contains("−\$10000") && msg.contains("@sebas"),
         "el mensaje dice cuánto debe, a quién, el detalle, lo abonado y la llave")
     check(!Reminder.text("Adri", 5, null, "G", emptyList(), 0, "", { "$" + it }).contains("Llave"), "sin llave guardada no la menciona")
+
+    // ---- Partes desiguales ----
+    val botella = Item(1, "Botella", 90000, setOf("Sebas", "Adri"), mapOf("Sebas" to 2))
+    val r8 = Splitter.split(SplitInput(listOf("Sebas", "Adri"), listOf(botella), TipMode.PERCENT, 0, payer = "Sebas"))
+    check(r8.shares[0].consumed == 60000L && r8.shares[1].consumed == 30000L, "botella 90.000 con Sebas ×2 y Adri ×1: 60.000 y 30.000")
+    check(r8.shares[0].lines[0].first == "Botella (2/3)", "el detalle muestra la parte (2/3)")
+    val r9 = Splitter.split(SplitInput(listOf("A", "B", "C"), listOf(Item(1, "Pizza", 10000, setOf("A", "B", "C"), mapOf("A" to 3))), TipMode.PERCENT, 10, payer = "C"))
+    check(r9.shares.sumOf { it.total } == r9.billTotal, "con partes desiguales y propina, todo cuadra")
+    check(r9.shares[0].consumed == 6000L && r9.shares[1].consumed == 2000L, "A ×3 de 5 partes = 6.000; B = 2.000")
 }
