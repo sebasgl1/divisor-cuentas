@@ -23,6 +23,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -41,6 +42,7 @@ import io.github.sebasgl1.divisorcuentas.ads.AdBanner
 import io.github.sebasgl1.divisorcuentas.ads.Ads
 import io.github.sebasgl1.divisorcuentas.core.AdPolicy
 import io.github.sebasgl1.divisorcuentas.core.Ledger
+import io.github.sebasgl1.divisorcuentas.core.LedgerEvent
 import io.github.sebasgl1.divisorcuentas.core.Reminder
 import androidx.compose.ui.platform.LocalContext
 import io.github.sebasgl1.divisorcuentas.data.AppData
@@ -68,6 +70,15 @@ fun HomeScreen(data: AppData, onNewBill: (Group?) -> Unit, onOpenGroup: (String)
     ) {
         Text("Divisor de Cuentas", fontSize = 28.sp, fontWeight = FontWeight.Bold)
         Text("Toma una foto a la cuenta, marca qué pidió cada uno y listo.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        val notice by Store.notice.collectAsState()
+        notice?.let { n ->
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
+                Column(Modifier.fillMaxWidth().padding(14.dp)) {
+                    Text(n, color = MaterialTheme.colorScheme.onErrorContainer, fontSize = 14.sp)
+                    TextButton(onClick = { Store.dismissNotice() }) { Text("Entendido") }
+                }
+            }
+        }
         Button(onClick = { onNewBill(null) }, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
             Text("Nueva cuenta", fontWeight = FontWeight.Bold, fontSize = 16.sp)
         }
@@ -150,7 +161,10 @@ fun GroupScreen(data: AppData, groupId: String, onBack: () -> Unit, onNewBill: (
     // Historial: cuentas, pagos y préstamos juntos, lo más reciente arriba.
     val history: List<Any> = (bills + moves)
         .reversed()
-        .sortedByDescending { if (it is SavedBill) it.date else (it as Payment).date }
+        .sortedWith(
+            compareByDescending<Any> { if (it is SavedBill) it.date else (it as Payment).date }
+                .thenByDescending { if (it is SavedBill) it.created else (it as Payment).created },
+        )
         .filter { h ->
             val p = person ?: return@filter true
             when (h) {
@@ -229,6 +243,7 @@ fun GroupScreen(data: AppData, groupId: String, onBack: () -> Unit, onNewBill: (
                         Text(h.title, fontWeight = FontWeight.SemiBold)
                         val mine = person?.let { p -> h.shares[p]?.takeIf { it > 0 }?.let { " · parte de $p ${pesos(it)}" } } ?: ""
                         Text("${h.date} · pagó ${h.payer}$mine" + if (h.settled) " · saldada" else "", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (h.pending) Text("Sin terminar: aún no cuenta en los saldos. Toca para completarla.", fontSize = 12.sp, color = MaterialTheme.colorScheme.error)
                     }
                     Text(pesos(h.total), fontWeight = FontWeight.SemiBold)
                     Text("  ›", color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -329,17 +344,26 @@ fun GroupScreen(data: AppData, groupId: String, onBack: () -> Unit, onNewBill: (
     )
 }
 
-/** Abre WhatsApp (o el menú de compartir) con el mensaje para cobrarle a `debtor`. */
+/** Abre WhatsApp (o el menú de compartir) con el mensaje para cobrarle a `debtor`: solo lo que explica su deuda de hoy. */
 private fun remind(context: android.content.Context, data: AppData, group: Group, debtor: String, owed: Long, balances: Map<String, Long>) {
-    val bills = data.bills
-        .filter { it.groupId == group.id && !it.settled && it.payer != debtor && (it.shares[debtor] ?: 0L) > 0 }
-        .map { Triple(it.title, it.date, it.shares.getValue(debtor)) }
-    val moves = data.payments.filter { it.groupId == group.id && !it.settled }
-    val loans = moves.filter { it.kind == Payment.KIND_LOAN && it.to == debtor }
-        .map { Triple(if (it.note.isNotBlank()) "Préstamo: ${it.note}" else "Préstamo de ${it.from}", it.date, it.amount) }
-    val paid = moves.filter { it.kind != Payment.KIND_LOAN && it.from == debtor }.sumOf { it.amount }
-    val lines = (bills + loans).sortedBy { it.second }
-    val text = Reminder.text(debtor, owed, Ledger.suggestedPayee(balances, debtor), group.name, lines, paid, data.payLines(), data.sendQr(), ::pesos)
+    val fmt = java.time.format.DateTimeFormatter.ofPattern("d MMM", java.util.Locale("es", "CO"))
+    fun day(iso: String) = runCatching { java.time.LocalDate.parse(iso).format(fmt) }.getOrDefault(iso)
+    // (fecha, momento de guardado, evento)
+    val events = ArrayList<Triple<String, Long, LedgerEvent>>()
+    data.bills.filter { it.groupId == group.id && !it.settled && !it.pending }.forEach { b ->
+        val delta = (if (b.payer == debtor) b.total else 0L) - (b.shares[debtor] ?: 0L)
+        if (delta != 0L) events += Triple(b.date, b.created, LedgerEvent(if (delta < 0) b.title else "Pagaste ${b.title}", day(b.date), delta))
+    }
+    data.payments.filter { it.groupId == group.id && !it.settled && it.from != it.to }.forEach { m ->
+        val loan = m.kind == Payment.KIND_LOAN
+        val note = if (m.note.isNotBlank()) ": ${m.note}" else ""
+        when (debtor) {
+            m.from -> events += Triple(m.date, m.created, LedgerEvent(if (loan) "Le prestaste a ${m.to}$note" else "Abono$note", day(m.date), m.amount))
+            m.to -> events += Triple(m.date, m.created, LedgerEvent(if (loan) "Préstamo de ${m.from}$note" else "Pago de ${m.from}$note", day(m.date), -m.amount))
+        }
+    }
+    val lines = Reminder.pending(events.sortedWith(compareBy({ it.first }, { it.second })).map { it.third })
+    val text = Reminder.text(debtor, owed, Ledger.suggestedPayee(balances, debtor), group.name, lines, data.payLines(), data.sendQr(), ::pesos)
     sendMessage(context, text, "Cobrar a $debtor", data.sendQr())
 }
 

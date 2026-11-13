@@ -9,6 +9,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import io.github.sebasgl1.divisorcuentas.ads.Ads
 import io.github.sebasgl1.divisorcuentas.data.Store
@@ -35,27 +36,32 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun App() {
     val data by Store.data.collectAsState()
-    var groupId by remember { mutableStateOf<String?>(null) }
-    var draft by remember { mutableStateOf<Draft?>(null) }
+    var groupId by rememberSaveable { mutableStateOf<String?>(null) }
+    // Si la app se cerró o giró la pantalla con una cuenta abierta, se recupera tal como iba.
+    var draft by remember { mutableStateOf(Store.data.value.draft?.let { Draft.restore(it) }) }
+
+    fun open(d: Draft) { d.markClean(); draft = d }
+    fun close() {
+        draft?.closed = true
+        Store.clearDraft()
+        draft = null
+    }
 
     val d = draft
     val g = groupId
     when {
-        d != null -> {
-            BackHandler { draft = null }
-            BillScreen(d, data, onBack = { draft = null }, onSaved = { id -> draft = null; groupId = id })
-        }
+        d != null -> BillScreen(d, data, onBack = { close() }, onSaved = { id -> close(); groupId = id })
         g != null -> {
             BackHandler { groupId = null }
             GroupScreen(
                 data, g, onBack = { groupId = null },
-                onNewBill = { grp -> draft = Draft(grp.id, "", grp.members) },
+                onNewBill = { grp -> open(Draft(grp.id, "", grp.members)) },
                 onEditBill = { bill -> draft = Draft.fromSaved(bill) },
             )
         }
         else -> HomeScreen(
             data,
-            onNewBill = { grp -> draft = Draft(grp?.id, "", grp?.members ?: listOf("Yo")) },
+            onNewBill = { grp -> open(Draft(grp?.id, "", grp?.members ?: listOf("Yo"))) },
             onOpenGroup = { groupId = it },
         )
     }

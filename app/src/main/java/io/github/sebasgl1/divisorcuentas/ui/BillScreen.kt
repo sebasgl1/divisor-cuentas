@@ -39,7 +39,13 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -63,6 +69,7 @@ import io.github.sebasgl1.divisorcuentas.core.TipMode
 import io.github.sebasgl1.divisorcuentas.data.AppData
 import io.github.sebasgl1.divisorcuentas.data.BillDetail
 import io.github.sebasgl1.divisorcuentas.data.SavedBill
+import io.github.sebasgl1.divisorcuentas.data.SavedDraft
 import io.github.sebasgl1.divisorcuentas.data.SavedItem
 import io.github.sebasgl1.divisorcuentas.data.Group
 import io.github.sebasgl1.divisorcuentas.data.Store
@@ -86,41 +93,81 @@ class Draft(groupId: String?, title: String, people: List<String>, val editingId
     var tipIncluded by mutableStateOf(0L)
     var taxesAdded by mutableStateOf(0L)
     var roundTo by mutableStateOf(0L)
+    var discount by mutableStateOf(0L)
+    var printedTotal by mutableStateOf<Long?>(null) // total impreso en la cuenta escaneada
     var payer by mutableStateOf(people.firstOrNull() ?: "")
+    var closed = false                              // ya se guardó o se descartó: no volver a guardarla como borrador
     private var nextId = 1L
+    private var baseline: String? = null
 
     fun newId() = nextId++
 
     fun toDetail() = BillDetail(
         people.toList(),
         items.map { SavedItem(it.name, it.price, people.filter { p -> p in it.people }, it.weights) },
-        tipMode.name, tipPercent, tipIncluded, taxesAdded, roundTo,
+        tipMode.name, tipPercent, tipIncluded, taxesAdded, roundTo, discount, printedTotal,
     )
+
+    /** Todo lo necesario para recuperar esta cuenta si la app se cierra o gira la pantalla. */
+    fun toSaved() = SavedDraft(groupId, title, editingId, payer, toDetail(), photo?.toString())
+
+    private fun signature() = toSaved().copy(photo = null).toString()
+
+    /** Marca el estado actual como "sin cambios" (recién abierta). */
+    fun markClean() { baseline = signature() }
+
+    /** ¿Hay algo que se perdería al salir sin guardar? */
+    fun dirty(): Boolean = baseline?.let { it != signature() } ?: (editingId != null || items.isNotEmpty() || title.isNotBlank())
+
+    private fun load(d: BillDetail) {
+        d.items.forEach { items += Item(newId(), it.name, it.price, it.people.toSet(), it.weights) }
+        tipMode = runCatching { TipMode.valueOf(d.tipMode) }.getOrDefault(TipMode.PERCENT)
+        tipPercent = d.tipPercent
+        tipIncluded = d.tipIncluded
+        taxesAdded = d.taxesAdded
+        roundTo = d.roundTo
+        discount = d.discount
+        printedTotal = d.printedTotal
+    }
 
     companion object {
         /** Abre una cuenta guardada para editarla. Las cuentas viejas (sin productos guardados) se abren con la parte de cada uno. */
         fun fromSaved(bill: SavedBill): Draft {
             val d = bill.detail
             val draft = Draft(bill.groupId, bill.title, d?.people ?: bill.shares.keys.toList(), editingId = bill.id)
-            if (d != null) {
-                d.items.forEach { draft.items += Item(draft.newId(), it.name, it.price, it.people.toSet(), it.weights) }
-                draft.tipMode = runCatching { TipMode.valueOf(d.tipMode) }.getOrDefault(TipMode.PERCENT)
-                draft.tipPercent = d.tipPercent
-                draft.tipIncluded = d.tipIncluded
-                draft.taxesAdded = d.taxesAdded
-                draft.roundTo = d.roundTo
-            } else {
+            if (d != null) draft.load(d)
+            else {
                 bill.shares.forEach { (p, v) -> if (v > 0) draft.items += Item(draft.newId(), "Parte de $p", v, setOf(p)) }
                 draft.tipPercent = 0
             }
             draft.payer = bill.payer.takeIf { it in draft.people } ?: draft.people.firstOrNull() ?: ""
+            draft.markClean()
+            return draft
+        }
+
+        /** Recupera la cuenta que se estaba armando cuando la app se cerró. */
+        fun restore(saved: SavedDraft): Draft {
+            val draft = Draft(saved.groupId, saved.title, saved.detail.people.ifEmpty { listOf("Yo") }, editingId = saved.editingId)
+            draft.load(saved.detail)
+            draft.payer = saved.payer.takeIf { it in draft.people } ?: draft.people.firstOrNull() ?: ""
+            // Solo la foto tomada con la cámara sigue disponible después de cerrar la app.
+            saved.photo?.takeIf { it.startsWith("content://io.github.sebasgl1.divisorcuentas") }?.let { draft.photo = Uri.parse(it) }
             return draft
         }
     }
 
-    fun input() = SplitInput(people.toList(), items.toList(), tipMode, tipPercent, tipIncluded, roundTo, taxesAdded, payer)
+    fun input() = SplitInput(people.toList(), items.toList(), tipMode, tipPercent, tipIncluded, roundTo, taxesAdded, payer, discount)
 
     fun applyScan(r: ParsedReceipt) {
+        // Con un solo escaneo se compara contra el total impreso; si se escanean varias hojas, se suman.
+        val had = items.isNotEmpty()
+        val printed = r.total
+        printedTotal = when {
+            printed == null -> null
+            !had -> printed
+            else -> printedTotal?.let { it + printed }
+        }
+        r.discount?.let { discount += it }
         r.items.forEach { p ->
             val name = if (p.quantity > 1) "${p.quantity} × ${p.name}" else p.name
             items += Item(newId(), name, p.price)
@@ -178,7 +225,19 @@ fun BillScreen(draft: Draft, data: AppData, onBack: () -> Unit, onSaved: (String
     var pendingScan by remember { mutableStateOf<(() -> Unit)?>(null) }
     var editItem by remember { mutableStateOf<Item?>(null) }
     var addPerson by remember { mutableStateOf(false) }
-    var saveAsGroup by remember { mutableStateOf(false) }
+    var saveDialog by remember { mutableStateOf(false) }
+    var askLeave by remember { mutableStateOf(false) }
+    var editDiscount by remember { mutableStateOf(false) }
+
+    // La cuenta en curso se guarda sola: así no se pierde al girar el teléfono, al ir a la cámara o si la app se cierra.
+    LaunchedEffect(draft) {
+        snapshotFlow { draft.toSaved() }.collectLatest { delay(300); if (!draft.closed) Store.saveDraft(it) }
+    }
+    DisposableEffect(draft) {
+        onDispose { if (!draft.closed) Store.saveDraft(draft.toSaved()) }
+    }
+    fun leave() { if (draft.dirty()) askLeave = true else onBack() }
+    BackHandler { leave() }
     val photoUri = remember { Scanner.photoUri(context) }
 
     var showPhoto by remember { mutableStateOf(false) }
@@ -211,6 +270,17 @@ fun BillScreen(draft: Draft, data: AppData, onBack: () -> Unit, onSaved: (String
 
     val result = Splitter.split(draft.input())
 
+    fun doSave(groupId: String) {
+        save(draft, groupId, result)
+        onSaved(groupId)
+        (context as? android.app.Activity)?.let { Ads.afterFinish(it) }
+    }
+    // Si falta el nombre o el grupo, se preguntan antes de guardar.
+    fun startSave() {
+        val gid = draft.groupId
+        if (gid == null || draft.title.isBlank()) saveDialog = true else doSave(gid)
+    }
+
     Column(
         Modifier
             .fillMaxSize()
@@ -220,10 +290,10 @@ fun BillScreen(draft: Draft, data: AppData, onBack: () -> Unit, onSaved: (String
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        TextButton(onClick = onBack) { Text("‹  Volver") }
+        TextButton(onClick = { leave() }) { Text("‹  Volver") }
         OutlinedTextField(
             value = draft.title, onValueChange = { draft.title = it },
-            label = { Text("Nombre de la cuenta") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+            label = { Text("Nombre de la cuenta: Cumple de Santi…") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
         )
 
         if (data.groups.isNotEmpty()) {
@@ -330,6 +400,14 @@ fun BillScreen(draft: Draft, data: AppData, onBack: () -> Unit, onSaved: (String
                 TextButton(onClick = { draft.taxesAdded = 0 }) { Text("Quitar") }
             }
         }
+        if (draft.discount > 0) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Descuento: −${pesos(draft.discount)}", fontSize = 14.sp, modifier = Modifier.weight(1f).clickable { editDiscount = true })
+                TextButton(onClick = { draft.discount = 0 }) { Text("Quitar") }
+            }
+        } else if (draft.items.isNotEmpty()) {
+            TextButton(onClick = { editDiscount = true }) { Text("Agregar descuento") }
+        }
 
         Label("Redondear lo que paga cada uno")
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -345,6 +423,27 @@ fun BillScreen(draft: Draft, data: AppData, onBack: () -> Unit, onSaved: (String
 
         ResultCard(result)
 
+        // Aviso si lo que suma la app no coincide con el total impreso en la cuenta escaneada.
+        draft.printedTotal?.let { printed ->
+            fun near(a: Long) = kotlin.math.abs(a - printed) <= maxOf(100L, printed / 200)
+            val matches = near(result.billTotal) || (draft.tipMode == TipMode.PERCENT && near(result.billTotal - result.tip))
+            if (!matches) {
+                val mine = if (draft.tipMode == TipMode.PERCENT && result.billTotal - result.tip <= printed) result.billTotal - result.tip else result.billTotal
+                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
+                    Column(Modifier.fillMaxWidth().padding(12.dp)) {
+                        Text("La suma no cuadra con la cuenta", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onErrorContainer)
+                        Text(
+                            "La cuenta impresa dice ${pesos(printed)} y aquí suma ${pesos(mine)} " +
+                                "(${if (mine < printed) "faltan" else "sobran"} ${pesos(kotlin.math.abs(printed - mine))}). " +
+                                "Revisa si falta un producto o si un precio se leyó mal.",
+                            fontSize = 13.sp, color = MaterialTheme.colorScheme.onErrorContainer,
+                        )
+                        TextButton(onClick = { draft.printedTotal = null }) { Text("Ya revisé, ocultar aviso") }
+                    }
+                }
+            }
+        }
+
         Label("Cobrar con")
         PayChips(data)
 
@@ -354,22 +453,14 @@ fun BillScreen(draft: Draft, data: AppData, onBack: () -> Unit, onSaved: (String
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
         ) { Text("Compartir por WhatsApp", fontWeight = FontWeight.Bold) }
         OutlinedButton(
-            onClick = {
-                val gid = draft.groupId
-                if (gid != null) {
-                    save(draft, gid, result); onSaved(gid)
-                    (context as? android.app.Activity)?.let { Ads.afterFinish(it) }
-                } else saveAsGroup = true
-            },
-            enabled = draft.items.isNotEmpty() && result.unassigned.isEmpty(),
+            onClick = { startSave() },
+            enabled = draft.items.isNotEmpty(),
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-        ) {
+        ) { Text(if (draft.editingId != null) "Guardar cambios" else "Guardar cuenta") }
+        if (draft.items.isNotEmpty() && result.unassigned.isNotEmpty()) {
             Text(
-                when {
-                    draft.editingId != null -> "Guardar cambios"
-                    draft.groupId != null -> "Guardar en el grupo"
-                    else -> "Guardar como grupo"
-                },
+                "Puedes guardarla así y terminarla después: queda como \"sin terminar\" en el grupo y no suma a los saldos hasta completarla.",
+                fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
         if (draft.editingId != null) {
@@ -439,12 +530,34 @@ fun BillScreen(draft: Draft, data: AppData, onBack: () -> Unit, onSaved: (String
         if (draft.payer.isEmpty()) draft.payer = name
         addPerson = false
     }
-    if (saveAsGroup) TextDialog("Guardar como grupo", "Nombre del grupo", onDismiss = { saveAsGroup = false }) { name ->
-        val gid = Store.saveGroup(null, name, draft.people.toList())
-        save(draft, gid, result)
-        saveAsGroup = false
-        onSaved(gid)
-        (context as? android.app.Activity)?.let { Ads.afterFinish(it) }
+    if (saveDialog) SaveDialog(
+        title = draft.title,
+        needsGroup = draft.groupId == null,
+        unfinished = result.unassigned.isNotEmpty(),
+        onDismiss = { saveDialog = false },
+    ) { title, groupName ->
+        draft.title = title
+        val gid = draft.groupId ?: Store.saveGroup(null, groupName, draft.people.toList())
+        draft.groupId = gid
+        saveDialog = false
+        doSave(gid)
+    }
+    if (askLeave) AlertDialog(
+        onDismissRequest = { askLeave = false },
+        title = { Text("¿Salir de esta cuenta?") },
+        text = {
+            Column {
+                Text("Tiene cambios sin guardar.")
+                TextButton(enabled = draft.items.isNotEmpty(), onClick = { askLeave = false; startSave() }) { Text("Guardar y salir") }
+                TextButton(onClick = { askLeave = false; onBack() }) { Text("Salir sin guardar", color = MaterialTheme.colorScheme.error) }
+                TextButton(onClick = { askLeave = false }) { Text("Seguir editando") }
+            }
+        },
+        confirmButton = {},
+    )
+    if (editDiscount) MoneyDialog("Descuento", "Valor del descuento", draft.discount, onDismiss = { editDiscount = false }) {
+        draft.discount = it
+        editDiscount = false
     }
 }
 
@@ -457,6 +570,7 @@ private fun save(draft: Draft, groupId: String, result: SplitResult) {
         total = result.collected,
         shares = result.shares.associate { it.name to it.total },
         detail = draft.toDetail(),
+        pending = result.unassigned.isNotEmpty(),
     )
 }
 
@@ -495,6 +609,7 @@ private fun ResultCard(r: SplitResult) {
                             "consumo ${pesos(s.consumed)}",
                             if (s.tip > 0) "propina ${pesos(s.tip)}" else null,
                             if (s.taxes > 0) "impuestos ${pesos(s.taxes)}" else null,
+                            if (s.discount > 0) "descuento −${pesos(s.discount)}" else null,
                         ).joinToString(" · ")
                         Text(extra, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.75f))
                     }
@@ -506,9 +621,9 @@ private fun ResultCard(r: SplitResult) {
                 Text("Total de la cuenta", modifier = Modifier.weight(1f), color = MaterialTheme.colorScheme.onSecondaryContainer)
                 Text(pesos(r.billTotal), fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSecondaryContainer)
             }
-            if (r.collected > r.billTotal) {
+            if (r.roundingExtra > 0) {
                 Text(
-                    "Con el redondeo se recogen ${pesos(r.collected - r.billTotal)} de más.",
+                    "Con el redondeo, quien pagó recibe ${pesos(r.roundingExtra)} de más.",
                     fontSize = 12.sp, color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.75f),
                 )
             }
@@ -576,6 +691,43 @@ private fun ItemDialog(item: Item, people: List<String>, onDismiss: () -> Unit, 
             TextButton(enabled = name.isNotBlank() && price > 0, onClick = {
                 onSave(name.trim(), price, weights.filterValues { it > 1 }.toMap())
             }) { Text("Guardar") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } },
+    )
+}
+
+@Composable
+private fun MoneyDialog(title: String, label: String, initial: Long, onDismiss: () -> Unit, onSave: (Long) -> Unit) {
+    var value by remember { mutableStateOf(initial) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = { MoneyField(label, value) { value = it } },
+        confirmButton = { TextButton(onClick = { onSave(value) }) { Text("Guardar") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } },
+    )
+}
+
+/** Antes de guardar: nombre de la cuenta y, si todavía no hay grupo, el nombre del grupo. */
+@Composable
+private fun SaveDialog(title: String, needsGroup: Boolean, unfinished: Boolean, onDismiss: () -> Unit, onSave: (String, String) -> Unit) {
+    var name by remember { mutableStateOf(title) }
+    var group by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Guardar cuenta") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                OutlinedTextField(value = name, onValueChange = { name = it.take(60) }, label = { Text("Nombre: Cumple de Santi…") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                if (needsGroup) {
+                    OutlinedTextField(value = group, onValueChange = { group = it.take(60) }, label = { Text("Grupo donde se guarda: Amigos…") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    Text("Se crea un grupo con las personas de esta cuenta. Ahí quedan la cuenta y los saldos.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                if (unfinished) Text("Faltan productos por asignar: se guarda como \"sin terminar\" y la puedes abrir después desde el grupo.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = name.isNotBlank() && (!needsGroup || group.isNotBlank()), onClick = { onSave(name.trim(), group.trim()) }) { Text("Guardar") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } },
     )

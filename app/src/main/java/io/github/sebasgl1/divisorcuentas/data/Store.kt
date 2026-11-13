@@ -29,6 +29,8 @@ data class SavedBill(
     val shares: Map<String, Long>,
     val settled: Boolean = false,
     val detail: BillDetail? = null, // productos y ajustes, para poder abrirla y editarla
+    val pending: Boolean = false,   // sin terminar (faltan productos por asignar): no cuenta en los saldos
+    val created: Long = 0,          // momento en que se guardó (ms), para ordenar el historial
 )
 
 @Serializable
@@ -43,6 +45,19 @@ data class BillDetail(
     val tipIncluded: Long = 0,
     val taxesAdded: Long = 0,
     val roundTo: Long = 0,
+    val discount: Long = 0,
+    val printedTotal: Long? = null, // total impreso en la cuenta escaneada, para avisar si no cuadra
+)
+
+/** La cuenta que se está armando: se guarda sola para no perderla si la app se cierra o gira la pantalla. */
+@Serializable
+data class SavedDraft(
+    val groupId: String? = null,
+    val title: String = "",
+    val editingId: String? = null,
+    val payer: String = "",
+    val detail: BillDetail,
+    val photo: String? = null,
 )
 
 /**
@@ -62,6 +77,7 @@ data class Payment(
     val settled: Boolean = false,
     val kind: String = KIND_PAYMENT,
     val note: String = "",
+    val created: Long = 0,
 ) {
     companion object {
         const val KIND_PAYMENT = "pago"
@@ -105,6 +121,7 @@ data class AppData(
     val bills: List<SavedBill> = emptyList(),
     val payments: List<Payment> = emptyList(),
     val settings: Settings = Settings(),
+    val draft: SavedDraft? = null,
 )
 
 /** Saldo de cada persona en un grupo: positivo = le deben, negativo = debe. */
@@ -112,7 +129,7 @@ fun AppData.balances(groupId: String): Map<String, Long> {
     val group = groups.firstOrNull { it.id == groupId } ?: return emptyMap()
     return Ledger.balances(
         group.members,
-        bills.filter { it.groupId == groupId && !it.settled }.map { LedgerBill(it.payer, it.total, it.shares) },
+        bills.filter { it.groupId == groupId && !it.settled && !it.pending }.map { LedgerBill(it.payer, it.total, it.shares) },
         payments.filter { it.groupId == groupId && !it.settled }.map { LedgerPayment(it.from, it.to, it.amount) },
     )
 }
@@ -141,15 +158,42 @@ object Store {
     val data: StateFlow<AppData> = _data
     private var file: File? = null
 
+    /** Aviso para mostrar una vez si hubo problemas al leer los datos guardados. */
+    private val _notice = MutableStateFlow<String?>(null)
+    val notice: StateFlow<String?> = _notice
+    fun dismissNotice() { _notice.value = null }
+
+    private fun parse(f: File): AppData? = try {
+        if (f.exists() && f.length() > 0) json.decodeFromString(AppData.serializer(), f.readText()) else null
+    } catch (e: Exception) {
+        null
+    }
+
     @Synchronized
     fun init(context: Context) {
         if (file != null) return
         val f = File(context.filesDir, "divisor.json")
+        val backup = File(context.filesDir, "divisor.respaldo.json")
         file = f
-        _data.value = try {
-            if (f.exists()) json.decodeFromString(AppData.serializer(), f.readText()) else AppData()
-        } catch (e: Exception) {
-            AppData()
+        val main = parse(f)
+        _data.value = when {
+            main != null -> {
+                // Los datos se leyeron bien: esta versión queda como copia de respaldo.
+                try { f.copyTo(backup, overwrite = true) } catch (e: Exception) { }
+                main
+            }
+            else -> {
+                val saved = parse(backup)
+                if (f.exists() && f.length() > 0) {
+                    // El archivo está dañado: se aparta (no se borra) y se usa la copia de respaldo.
+                    try { f.copyTo(File(context.filesDir, "divisor.danado.${System.currentTimeMillis()}.json"), overwrite = true) } catch (e: Exception) { }
+                    _notice.value = if (saved != null) "Los datos guardados estaban dañados. Recuperé la copia de respaldo de la última vez que abriste la app."
+                    else "No pude leer los datos guardados y no había copia de respaldo. La app empezó de cero."
+                } else if (saved != null) {
+                    _notice.value = "Recuperé tus datos desde la copia de respaldo."
+                }
+                saved ?: AppData()
+            }
         }
         if (_data.value.let { d -> d.bills.any { it.settled } || d.payments.any { it.settled } }) update { migrateSettled(it) }
         // La llave única de antes pasa a ser el primer medio de pago.
@@ -163,9 +207,26 @@ object Store {
     @Synchronized
     private fun update(transform: (AppData) -> AppData) {
         val next = transform(_data.value)
+        if (next == _data.value) return
         _data.value = next
-        file?.writeText(json.encodeToString(AppData.serializer(), next))
+        val f = file ?: return
+        // Guardado seguro: se escribe completo en un archivo aparte y solo entonces reemplaza al bueno.
+        // Si la app se cierra a la mitad, el archivo anterior queda intacto.
+        try {
+            val tmp = File(f.parentFile, f.name + ".tmp")
+            java.io.FileOutputStream(tmp).use { out ->
+                out.write(json.encodeToString(AppData.serializer(), next).toByteArray())
+                out.fd.sync()
+            }
+            if (!tmp.renameTo(f)) { tmp.copyTo(f, overwrite = true); tmp.delete() }
+        } catch (e: Exception) {
+            _notice.value = "No pude guardar los cambios en el teléfono. Revisa si queda espacio libre."
+        }
     }
+
+    fun saveDraft(draft: SavedDraft) = update { it.copy(draft = draft) }
+
+    fun clearDraft() = update { it.copy(draft = null) }
 
     /**
      * Antes, "Ya todos pagaron" congelaba las cuentas (settled) y ya no se podían corregir.
@@ -210,16 +271,19 @@ object Store {
     }
 
     /** Guarda una cuenta nueva o, si `id` ya existe, la reemplaza (conserva la fecha). */
-    fun saveBill(id: String?, groupId: String, title: String, payer: String, total: Long, shares: Map<String, Long>, detail: BillDetail?) = update { d ->
+    fun saveBill(id: String?, groupId: String, title: String, payer: String, total: Long, shares: Map<String, Long>, detail: BillDetail?, pending: Boolean = false) = update { d ->
         val old = d.bills.firstOrNull { it.id == id }
-        val bill = SavedBill(old?.id ?: UUID.randomUUID().toString(), groupId, title, old?.date ?: LocalDate.now().toString(), payer, total, shares, old?.settled ?: false, detail)
+        val bill = SavedBill(
+            old?.id ?: UUID.randomUUID().toString(), groupId, title, old?.date ?: LocalDate.now().toString(), payer, total, shares,
+            false, detail, pending, old?.created?.takeIf { it > 0 } ?: System.currentTimeMillis(),
+        )
         d.copy(bills = if (old != null) d.bills.map { if (it.id == old.id) bill else it } else d.bills + bill)
     }
 
     fun deleteBill(id: String) = update { d -> d.copy(bills = d.bills.filter { it.id != id }) }
 
     fun addPayment(groupId: String, from: String, to: String, amount: Long, kind: String = Payment.KIND_PAYMENT, note: String = "") = update { d ->
-        d.copy(payments = d.payments + Payment(UUID.randomUUID().toString(), groupId, from, to, amount, LocalDate.now().toString(), kind = kind, note = note.trim()))
+        d.copy(payments = d.payments + Payment(UUID.randomUUID().toString(), groupId, from, to, amount, LocalDate.now().toString(), kind = kind, note = note.trim(), created = System.currentTimeMillis()))
     }
 
     fun updatePayment(p: Payment) = update { d -> d.copy(payments = d.payments.map { if (it.id == p.id) p else it }) }
@@ -233,7 +297,7 @@ object Store {
     fun settleGroup(groupId: String) = update { d ->
         val today = LocalDate.now().toString()
         val moves = Ledger.settleUp(d.balances(groupId)).map {
-            Payment(UUID.randomUUID().toString(), groupId, it.from, it.to, it.amount, today, kind = Payment.KIND_SETTLE)
+            Payment(UUID.randomUUID().toString(), groupId, it.from, it.to, it.amount, today, kind = Payment.KIND_SETTLE, created = System.currentTimeMillis())
         }
         d.copy(payments = d.payments + moves)
     }

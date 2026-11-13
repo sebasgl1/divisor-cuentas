@@ -2,7 +2,13 @@
 
 App Android para dividir la cuenta entre amigos: foto a la cuenta, cada quien marca lo suyo, propina ajustable y resumen para WhatsApp. Lleva los saldos por grupo. Todo funciona en el teléfono, sin cuentas ni servidor.
 
-## Versión 0.4
+## Versión 0.5
+- Guardar la cuenta con nombre ("Cumple de Santi") dentro del grupo, incluso sin terminar: queda en el historial marcada "sin terminar", no cuenta en los saldos y se abre para completarla o corregirla.
+- La cuenta en curso se guarda sola: girar el teléfono, salir o que el sistema cierre la app ya no la borra. Al salir con cambios pregunta si guardar.
+- El lector ya no se salta productos cuyo nombre contiene palabras como "tel", "iva" o "total" (Pastel, Coctel, Chivas, Oliva…): las palabras clave se comparan como palabras completas.
+- Descuentos: se leen de la cuenta o se agregan a mano y se reparten según lo consumido. Aviso cuando la suma no coincide con el total impreso.
+- Guardado seguro: escritura atómica y copia de respaldo; si el archivo se daña se recupera la copia y se avisa.
+- El mensaje de Cobrar solo lista lo ocurrido desde la última vez que la persona estuvo al día.
 - Foto a la cuenta (o desde la galería): el texto se lee en el mismo teléfono y se convierten las filas en productos con precio.
 - Detecta la propina que ya trae la cuenta y si el impoconsumo viene incluido o se cobra aparte.
 - Productos a mano, siempre gratis.
@@ -26,7 +32,7 @@ App Android para dividir la cuenta entre amigos: foto a la cuenta, cada quien ma
   "sin anuncios por 24 horas" a cambio de un video; aviso de consentimiento de Google (UMP). Nada de anuncios al abrir la app.
 
 ## Pruebas de la lógica
-`coretest/Main.kt` prueba la división, el lector de cuentas, los saldos con abonos y préstamos y las partes desiguales, las reglas de anuncios el mensaje de cobro y los medios de pago (52 casos, incluida una factura real con impoconsumo aparte).
+`coretest/Main.kt` prueba la división, el lector de cuentas, los saldos con abonos y préstamos y las partes desiguales, las reglas de anuncios, el mensaje de cobro y los medios de pago (63 casos, incluida una factura real con impoconsumo aparte).
 
 ## Cómo obtener el APK
 Cada push a `main` compila la app en GitHub Actions y la publica como versión descargable.
