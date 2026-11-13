@@ -13,12 +13,12 @@ import com.google.android.gms.ads.AdView
 import io.github.sebasgl1.divisorcuentas.core.AdPolicy
 import io.github.sebasgl1.divisorcuentas.data.Store
 
-/** Banner pequeño, siempre abajo: nunca encima de la lista ni del resultado. */
+/** Banner pequeño, fijo en el borde de abajo de la pantalla: nunca encima de la lista ni del resultado. */
 @Composable
 fun AdBanner() {
     val data by Store.data.collectAsState()
     if (!Ads.ready || AdPolicy.adsPaused(System.currentTimeMillis(), data.settings.noAdsUntil)) return
-    val width = LocalConfiguration.current.screenWidthDp - 32
+    val width = LocalConfiguration.current.screenWidthDp
     AndroidView(
         modifier = Modifier.fillMaxWidth(),
         factory = { context ->

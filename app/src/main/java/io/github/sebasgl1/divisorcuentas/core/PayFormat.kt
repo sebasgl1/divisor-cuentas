@@ -15,12 +15,18 @@ object PayFormat {
         "Scotiabank Colpatria", "Banco Caja Social", "AV Villas", "Itaú", "Lulo Bank", "Banco Falabella",
     )
 
-    fun line(kind: String, bank: String, accountType: String, number: String, holder: String): String {
-        val who = if (holder.isNotBlank()) " · a nombre de ${holder.trim()}" else ""
+    fun line(kind: String, bank: String, accountType: String, number: String, holder: String, en: Boolean = false): String {
+        val who = if (holder.isNotBlank()) (if (en) " · account holder: ${holder.trim()}" else " · a nombre de ${holder.trim()}") else ""
+        val account = when {
+            accountType.isBlank() -> ""
+            !en -> "Cuenta de ${accountType.trim().lowercase()}"
+            accountType.trim().lowercase() == "corriente" -> "Checking account"
+            else -> "Savings account"
+        }
         return when (kind) {
-            ACCOUNT -> listOf(bank.trim(), if (accountType.isNotBlank()) "Cuenta de ${accountType.trim().lowercase()}" else "", number.trim())
+            ACCOUNT -> listOf(bank.trim(), account, number.trim())
                 .filter { it.isNotBlank() }.joinToString(" · ") + who
-            KEY -> "Llave Bre-B: ${number.trim()}$who"
+            KEY -> (if (en) "Bre-B key: " else "Llave Bre-B: ") + number.trim() + who
             NEQUI -> "Nequi: ${number.trim()}$who"
             DAVIPLATA -> "Daviplata: ${number.trim()}$who"
             else -> (if (bank.isNotBlank()) "${bank.trim()}: " else "") + number.trim() + who

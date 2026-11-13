@@ -34,10 +34,29 @@ jobs:
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
           cp app/build/outputs/apk/debug/app-debug.apk divisor-cuentas.apk
 
+      # Paquete firmado (.aab) para subir a Google Play. Solo se genera cuando el repositorio tiene la llave
+      # de firma en sus secretos: KEYSTORE_BASE64, KEYSTORE_PASSWORD, KEY_ALIAS y KEY_PASSWORD.
+      - name: Compilar paquete firmado para Google Play
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            echo "No hay llave de firma en los secretos: se omite el paquete para Google Play."
+            exit 0
+          fi
+          echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/subida.jks"
+          KEYSTORE_FILE="$RUNNER_TEMP/subida.jks" ./gradlew bundleRelease --stacktrace
+          cp app/build/outputs/bundle/release/app-release.aab divisor-cuentas.aab
+
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ env.VERSION }}
           name: Divisor de Cuentas ${{ env.VERSION }}
           target_commitish: ${{ github.sha }}
-          files: divisor-cuentas.apk
+          files: |
+            divisor-cuentas.apk
+            divisor-cuentas.aab
           make_latest: true

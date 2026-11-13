@@ -94,12 +94,13 @@ object Ads {
 
     /**
      * Muestra el video. `onReward` se llama solo si lo terminó.
-     * Si no hay video disponible (sin internet, sin anuncios), se da la recompensa igual: no castigamos al usuario.
+     * Si no hay video disponible (sin internet, sin anuncios): con `onUnavailable` se avisa y no hay recompensa
+     * (24 horas sin anuncios); sin él se da la recompensa igual (escanear: no castigamos al usuario).
      */
-    fun showRewarded(activity: Activity, onReward: () -> Unit) {
+    fun showRewarded(activity: Activity, onUnavailable: (() -> Unit)? = null, onReward: () -> Unit) {
         val ad = rewarded
         if (ad == null) {
-            onReward()
+            if (onUnavailable != null) onUnavailable() else onReward()
             if (ready) loadRewarded(activity.applicationContext)
             return
         }
@@ -111,7 +112,7 @@ object Ads {
                 loadRewarded(activity.applicationContext)
             }
             override fun onAdFailedToShowFullScreenContent(error: AdError) {
-                onReward()
+                if (onUnavailable != null) onUnavailable() else onReward()
                 loadRewarded(activity.applicationContext)
             }
         }

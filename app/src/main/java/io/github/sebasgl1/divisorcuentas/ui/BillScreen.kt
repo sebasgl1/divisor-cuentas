@@ -20,7 +20,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -30,6 +29,9 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -58,7 +60,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import io.github.sebasgl1.divisorcuentas.ads.AdBanner
 import io.github.sebasgl1.divisorcuentas.ads.Ads
 import io.github.sebasgl1.divisorcuentas.core.Item
 import io.github.sebasgl1.divisorcuentas.core.ParsedReceipt
@@ -74,6 +75,13 @@ import io.github.sebasgl1.divisorcuentas.data.SavedItem
 import io.github.sebasgl1.divisorcuentas.data.Group
 import io.github.sebasgl1.divisorcuentas.data.Store
 import io.github.sebasgl1.divisorcuentas.data.pesos
+import io.github.sebasgl1.divisorcuentas.data.Lang
+import io.github.sebasgl1.divisorcuentas.data.tr
+import androidx.compose.runtime.key
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.input.OffsetMapping
+import androidx.compose.ui.text.input.TransformedText
+import androidx.compose.ui.text.input.VisualTransformation
 import io.github.sebasgl1.divisorcuentas.data.payLines
 import io.github.sebasgl1.divisorcuentas.data.sendQr
 import java.time.LocalDate
@@ -96,6 +104,7 @@ class Draft(groupId: String?, title: String, people: List<String>, val editingId
     var discount by mutableStateOf(0L)
     var printedTotal by mutableStateOf<Long?>(null) // total impreso en la cuenta escaneada
     var payer by mutableStateOf(people.firstOrNull() ?: "")
+    var date by mutableStateOf(LocalDate.now().toString())  // fecha de la cuenta (año-mes-día)
     var closed = false                              // ya se guardó o se descartó: no volver a guardarla como borrador
     private var nextId = 1L
     private var baseline: String? = null
@@ -109,7 +118,7 @@ class Draft(groupId: String?, title: String, people: List<String>, val editingId
     )
 
     /** Todo lo necesario para recuperar esta cuenta si la app se cierra o gira la pantalla. */
-    fun toSaved() = SavedDraft(groupId, title, editingId, payer, toDetail(), photo?.toString())
+    fun toSaved() = SavedDraft(groupId, title, editingId, payer, toDetail(), photo?.toString(), date)
 
     private fun signature() = toSaved().copy(photo = null).toString()
 
@@ -137,10 +146,11 @@ class Draft(groupId: String?, title: String, people: List<String>, val editingId
             val draft = Draft(bill.groupId, bill.title, d?.people ?: bill.shares.keys.toList(), editingId = bill.id)
             if (d != null) draft.load(d)
             else {
-                bill.shares.forEach { (p, v) -> if (v > 0) draft.items += Item(draft.newId(), "Parte de $p", v, setOf(p)) }
+                bill.shares.forEach { (p, v) -> if (v > 0) draft.items += Item(draft.newId(), tr("Parte de $p", "Share of $p"), v, setOf(p)) }
                 draft.tipPercent = 0
             }
             draft.payer = bill.payer.takeIf { it in draft.people } ?: draft.people.firstOrNull() ?: ""
+            if (bill.date.isNotBlank()) draft.date = bill.date
             draft.markClean()
             return draft
         }
@@ -149,6 +159,7 @@ class Draft(groupId: String?, title: String, people: List<String>, val editingId
         fun restore(saved: SavedDraft): Draft {
             val draft = Draft(saved.groupId, saved.title, saved.detail.people.ifEmpty { listOf("Yo") }, editingId = saved.editingId)
             draft.load(saved.detail)
+            if (saved.date.isNotBlank()) draft.date = saved.date
             draft.payer = saved.payer.takeIf { it in draft.people } ?: draft.people.firstOrNull() ?: ""
             // Solo la foto tomada con la cámara sigue disponible después de cerrar la app.
             saved.photo?.takeIf { it.startsWith("content://io.github.sebasgl1.divisorcuentas") }?.let { draft.photo = Uri.parse(it) }
@@ -194,7 +205,7 @@ class Draft(groupId: String?, title: String, people: List<String>, val editingId
     /** Carga las personas de un grupo; conserva a los invitados que ya se habían agregado (menos "Yo"). */
     fun loadGroup(group: Group) {
         groupId = group.id
-        val guests = people.filter { it != "Yo" && it !in group.members }
+        val guests = people.filter { it != "Yo" && it != "Me" && it !in group.members }
         people.clear()
         people.addAll(group.members + guests)
         cleanUp()
@@ -228,6 +239,8 @@ fun BillScreen(draft: Draft, data: AppData, onBack: () -> Unit, onSaved: (String
     var saveDialog by remember { mutableStateOf(false) }
     var askLeave by remember { mutableStateOf(false) }
     var editDiscount by remember { mutableStateOf(false) }
+    var pickDate by remember { mutableStateOf(false) }
+    var itemKey by remember { mutableStateOf(0) }   // cambia para abrir un diálogo de producto limpio ("agregar otro")
 
     // La cuenta en curso se guarda sola: así no se pierde al girar el teléfono, al ir a la cámara o si la app se cierra.
     LaunchedEffect(draft) {
@@ -252,11 +265,11 @@ fun BillScreen(draft: Draft, data: AppData, onBack: () -> Unit, onSaved: (String
         Scanner.read(context, uri, onResult = { r ->
             busy = false
             if (r.items.isEmpty()) {
-                message = "No encontré productos en la foto. Prueba con más luz y la cuenta derecha, o agrégalos a mano."
+                message = tr("No encontré productos en la foto. Prueba con más luz y la cuenta derecha, o agrégalos a mano.", "I found no products in the photo. Try more light and a straight receipt, or add them by hand.")
             } else {
                 Store.countScan()
                 draft.applyScan(r)
-                message = "Leí ${r.items.size} productos. Revisa que estén bien antes de asignarlos."
+                message = tr("Leí ${r.items.size} productos. Revisa que estén bien antes de asignarlos.", "I read ${r.items.size} products. Check them before assigning.")
             }
         }, onError = { busy = false; message = it })
     }
@@ -285,19 +298,22 @@ fun BillScreen(draft: Draft, data: AppData, onBack: () -> Unit, onSaved: (String
         Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
-            .systemBarsPadding()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        TextButton(onClick = { leave() }) { Text("‹  Volver") }
+        TextButton(onClick = { leave() }) { Text(tr("‹  Volver", "‹  Back")) }
         OutlinedTextField(
             value = draft.title, onValueChange = { draft.title = it },
-            label = { Text("Nombre de la cuenta: Cumple de Santi…") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+            label = { Text(tr("Nombre de la cuenta: Cumple de Santi…", "Bill name: Santi birthday…")) }, singleLine = true, modifier = Modifier.fillMaxWidth(),
         )
+        Row(Modifier.fillMaxWidth().clickable { pickDate = true }, verticalAlignment = Alignment.CenterVertically) {
+            Text(tr("Fecha: ", "Date: ") + showDate(draft.date, withYear = true), fontSize = 14.sp, modifier = Modifier.weight(1f))
+            Text(tr("Cambiar", "Change"), color = MaterialTheme.colorScheme.primary, fontSize = 14.sp)
+        }
 
         if (data.groups.isNotEmpty()) {
-            Label("Cargar un grupo")
+            Label(tr("Cargar un grupo", "Load a group"))
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 data.groups.forEach { g ->
                     FilterChip(selected = draft.groupId == g.id, onClick = { draft.loadGroup(g) }, label = { Text(g.name) })
@@ -305,7 +321,7 @@ fun BillScreen(draft: Draft, data: AppData, onBack: () -> Unit, onSaved: (String
             }
         }
 
-        Label("Quiénes están")
+        Label(tr("Quiénes están", "Who is here"))
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             draft.people.forEach { p ->
                 FilterChip(
@@ -314,21 +330,21 @@ fun BillScreen(draft: Draft, data: AppData, onBack: () -> Unit, onSaved: (String
                     label = { Text(if (draft.people.size > 1) "$p  ×" else p) },
                 )
             }
-            OutlinedButton(onClick = { addPerson = true }) { Text("+ Persona") }
+            OutlinedButton(onClick = { addPerson = true }) { Text(tr("+ Persona", "+ Person")) }
         }
 
-        Label("Productos")
+        Label(tr("Productos", "Products"))
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = { gated { camera.launch(photoUri) } }) { Text("Foto a la cuenta") }
-            OutlinedButton(onClick = { gated { gallery.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) } }) { Text("Desde galería") }
-            OutlinedButton(onClick = { editItem = Item(0, "", 0) }) { Text("A mano") }
+            Button(onClick = { gated { camera.launch(photoUri) } }) { Text(tr("Foto a la cuenta", "Photo of the bill")) }
+            OutlinedButton(onClick = { gated { gallery.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) } }) { Text(tr("Desde galería", "From gallery")) }
+            OutlinedButton(onClick = { editItem = Item(0, "", 0) }) { Text(tr("A mano", "By hand")) }
         }
         if (busy) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            CircularProgressIndicator(Modifier.height(20.dp)); Text("Leyendo la cuenta…")
+            CircularProgressIndicator(Modifier.height(20.dp)); Text(tr("Leyendo la cuenta…", "Reading the bill…"))
         }
         message?.let { Text(it, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         if (draft.photo != null && !busy) {
-            OutlinedButton(onClick = { showPhoto = true }, modifier = Modifier.fillMaxWidth()) { Text("Ver la foto de la cuenta") }
+            OutlinedButton(onClick = { showPhoto = true }, modifier = Modifier.fillMaxWidth()) { Text(tr("Ver la foto de la cuenta", "See the photo of the bill")) }
         }
 
         draft.items.forEach { item ->
@@ -341,7 +357,7 @@ fun BillScreen(draft: Draft, data: AppData, onBack: () -> Unit, onSaved: (String
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         FilterChip(
                             selected = item.people.isNotEmpty() && item.people.containsAll(draft.people),
-                            onClick = { draft.toggleAll(item.id) }, label = { Text("Todos") },
+                            onClick = { draft.toggleAll(item.id) }, label = { Text(tr("Todos", "Everyone")) },
                         )
                         draft.people.forEach { p ->
                             val w = item.weightOf(p)
@@ -356,20 +372,20 @@ fun BillScreen(draft: Draft, data: AppData, onBack: () -> Unit, onSaved: (String
         }
         if (result.unassigned.isNotEmpty()) {
             Text(
-                "Falta asignar: ${result.unassigned.joinToString { it.name }}",
+                tr("Falta asignar: ${result.unassigned.joinToString { it.name }}", "Not assigned yet: ${result.unassigned.joinToString { it.name }}"),
                 color = MaterialTheme.colorScheme.error, fontSize = 13.sp,
             )
         }
 
-        Label("Propina")
+        Label(tr("Propina", "Tip"))
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilterChip(selected = draft.tipMode == TipMode.PERCENT, onClick = { draft.tipMode = TipMode.PERCENT }, label = { Text("Agregar %") })
-            FilterChip(selected = draft.tipMode == TipMode.INCLUDED, onClick = { draft.tipMode = TipMode.INCLUDED }, label = { Text("Ya viene en la cuenta") })
+            FilterChip(selected = draft.tipMode == TipMode.PERCENT, onClick = { draft.tipMode = TipMode.PERCENT }, label = { Text(tr("Agregar %", "Add %")) })
+            FilterChip(selected = draft.tipMode == TipMode.INCLUDED, onClick = { draft.tipMode = TipMode.INCLUDED }, label = { Text(tr("Ya viene en la cuenta", "Already on the bill")) })
         }
         if (draft.tipMode == TipMode.PERCENT) {
             Row(verticalAlignment = Alignment.Bottom) {
                 Text("${draft.tipPercent}%", fontSize = 32.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
-                Text("  = ${pesos(result.tip)} de propina", fontSize = 15.sp, modifier = Modifier.padding(bottom = 6.dp))
+                Text(tr("  = ${pesos(result.tip)} de propina", "  = ${pesos(result.tip)} tip"), fontSize = 15.sp, modifier = Modifier.padding(bottom = 6.dp))
             }
             Slider(
                 value = draft.tipPercent.toFloat(),
@@ -392,31 +408,31 @@ fun BillScreen(draft: Draft, data: AppData, onBack: () -> Unit, onSaved: (String
                 }
             }
         } else {
-            MoneyField("Valor de la propina", draft.tipIncluded) { draft.tipIncluded = it }
+            MoneyField(tr("Valor de la propina", "Tip amount"), draft.tipIncluded) { draft.tipIncluded = it }
         }
         if (draft.taxesAdded > 0) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Impuestos cobrados aparte: ${pesos(draft.taxesAdded)}", fontSize = 14.sp, modifier = Modifier.weight(1f))
-                TextButton(onClick = { draft.taxesAdded = 0 }) { Text("Quitar") }
+                Text(tr("Impuestos cobrados aparte: ${pesos(draft.taxesAdded)}", "Taxes charged separately: ${pesos(draft.taxesAdded)}"), fontSize = 14.sp, modifier = Modifier.weight(1f))
+                TextButton(onClick = { draft.taxesAdded = 0 }) { Text(tr("Quitar", "Remove")) }
             }
         }
         if (draft.discount > 0) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Descuento: −${pesos(draft.discount)}", fontSize = 14.sp, modifier = Modifier.weight(1f).clickable { editDiscount = true })
-                TextButton(onClick = { draft.discount = 0 }) { Text("Quitar") }
+                Text(tr("Descuento: −${pesos(draft.discount)}", "Discount: −${pesos(draft.discount)}"), fontSize = 14.sp, modifier = Modifier.weight(1f).clickable { editDiscount = true })
+                TextButton(onClick = { draft.discount = 0 }) { Text(tr("Quitar", "Remove")) }
             }
         } else if (draft.items.isNotEmpty()) {
-            TextButton(onClick = { editDiscount = true }) { Text("Agregar descuento") }
+            TextButton(onClick = { editDiscount = true }) { Text(tr("Agregar descuento", "Add discount")) }
         }
 
-        Label("Redondear lo que paga cada uno")
+        Label(tr("Redondear lo que paga cada uno", "Round what each person pays"))
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf(0L to "Exacto", 100L to "A $100", 1000L to "A $1.000").forEach { (v, l) ->
+            listOf(0L to tr("Exacto", "Exact"), 100L to tr("A $100", "To $100"), 1000L to tr("A $1.000", "To $1.000")).forEach { (v, l) ->
                 FilterChip(selected = draft.roundTo == v, onClick = { draft.roundTo = v }, label = { Text(l) })
             }
         }
 
-        Label("Quién pagó")
+        Label(tr("Quién pagó", "Who paid"))
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             draft.people.forEach { p -> FilterChip(selected = draft.payer == p, onClick = { draft.payer = p }, label = { Text(p) }) }
         }
@@ -431,91 +447,127 @@ fun BillScreen(draft: Draft, data: AppData, onBack: () -> Unit, onSaved: (String
                 val mine = if (draft.tipMode == TipMode.PERCENT && result.billTotal - result.tip <= printed) result.billTotal - result.tip else result.billTotal
                 Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
                     Column(Modifier.fillMaxWidth().padding(12.dp)) {
-                        Text("La suma no cuadra con la cuenta", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onErrorContainer)
+                        Text(tr("La suma no cuadra con la cuenta", "The sum does not match the bill"), fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onErrorContainer)
                         Text(
-                            "La cuenta impresa dice ${pesos(printed)} y aquí suma ${pesos(mine)} " +
-                                "(${if (mine < printed) "faltan" else "sobran"} ${pesos(kotlin.math.abs(printed - mine))}). " +
-                                "Revisa si falta un producto o si un precio se leyó mal.",
+                            tr(
+                                "La cuenta impresa dice ${pesos(printed)} y aquí suma ${pesos(mine)} " +
+                                    "(${if (mine < printed) "faltan" else "sobran"} ${pesos(kotlin.math.abs(printed - mine))}). " +
+                                    "Revisa si falta un producto o si un precio se leyó mal.",
+                                "The printed bill says ${pesos(printed)} and here it adds up to ${pesos(mine)} " +
+                                    "(${pesos(kotlin.math.abs(printed - mine))} ${if (mine < printed) "missing" else "extra"}). " +
+                                    "Check if a product is missing or a price was read wrong.",
+                            ),
                             fontSize = 13.sp, color = MaterialTheme.colorScheme.onErrorContainer,
                         )
-                        TextButton(onClick = { draft.printedTotal = null }) { Text("Ya revisé, ocultar aviso") }
+                        TextButton(onClick = { draft.printedTotal = null }) { Text(tr("Ya revisé, ocultar aviso", "I checked, hide this")) }
                     }
                 }
             }
         }
 
-        Label("Cobrar con")
+        Label(tr("Cobrar con", "Collect with"))
         PayChips(data)
 
         Button(
             onClick = { share(context, draft, result, data); Ads.queueAfterShare() },
             enabled = draft.items.isNotEmpty() && result.unassigned.isEmpty(),
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-        ) { Text("Compartir por WhatsApp", fontWeight = FontWeight.Bold) }
+        ) { Text(tr("Compartir por WhatsApp", "Share on WhatsApp"), fontWeight = FontWeight.Bold) }
         OutlinedButton(
             onClick = { startSave() },
             enabled = draft.items.isNotEmpty(),
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-        ) { Text(if (draft.editingId != null) "Guardar cambios" else "Guardar cuenta") }
+        ) { Text(if (draft.editingId != null) tr("Guardar cambios", "Save changes") else tr("Guardar cuenta", "Save bill")) }
         if (draft.items.isNotEmpty() && result.unassigned.isNotEmpty()) {
             Text(
-                "Puedes guardarla así y terminarla después: queda como \"sin terminar\" en el grupo y no suma a los saldos hasta completarla.",
+                tr("Puedes guardarla así y terminarla después: queda como \"sin terminar\" en el grupo y no suma a los saldos hasta completarla.", "You can save it like this and finish later: it stays as \"unfinished\" in the group and does not count in the balances until completed."),
                 fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
         if (draft.editingId != null) {
             TextButton(onClick = { confirmDelete = true }, modifier = Modifier.fillMaxWidth()) {
-                Text("Borrar esta cuenta", color = MaterialTheme.colorScheme.error)
+                Text(tr("Borrar esta cuenta", "Delete this bill"), color = MaterialTheme.colorScheme.error)
             }
         }
 
-        AdBanner()
         Spacer(Modifier.height(8.dp))
     }
 
     if (showPhoto) draft.photo?.let { PhotoViewer(it, draft.photoVersion, onClose = { showPhoto = false }) }
     if (confirmDelete) AlertDialog(
         onDismissRequest = { confirmDelete = false },
-        title = { Text("¿Borrar esta cuenta?") },
-        text = { Text("Se quita del historial y de los saldos del grupo.") },
+        title = { Text(tr("¿Borrar esta cuenta?", "Delete this bill?")) },
+        text = { Text(tr("Se quita del historial y de los saldos del grupo.", "It is removed from the history and the balances of the group.")) },
         confirmButton = {
             TextButton(onClick = {
                 draft.editingId?.let { Store.deleteBill(it) }
                 confirmDelete = false
                 draft.groupId?.let(onSaved) ?: onBack()
-            }) { Text("Borrar", color = MaterialTheme.colorScheme.error) }
+            }) { Text(tr("Borrar", "Delete"), color = MaterialTheme.colorScheme.error) }
         },
-        dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancelar") } },
+        dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text(tr("Cancelar", "Cancel")) } },
     )
     removeName?.let { name ->
         AlertDialog(
             onDismissRequest = { removeName = null },
-            title = { Text("¿Quitar a $name de esta cuenta?") },
-            text = { Text("Se le desmarcan los productos que tenía.") },
-            confirmButton = { TextButton(onClick = { draft.removePerson(name); removeName = null }) { Text("Quitar") } },
-            dismissButton = { TextButton(onClick = { removeName = null }) { Text("Cancelar") } },
+            title = { Text(tr("¿Quitar a $name de esta cuenta?", "Remove $name from this bill?")) },
+            text = { Text(tr("Se le desmarcan los productos que tenía.", "Their products get unassigned.")) },
+            confirmButton = { TextButton(onClick = { draft.removePerson(name); removeName = null }) { Text(tr("Quitar", "Remove")) } },
+            dismissButton = { TextButton(onClick = { removeName = null }) { Text(tr("Cancelar", "Cancel")) } },
         )
     }
     pendingScan?.let { action ->
         AlertDialog(
             onDismissRequest = { pendingScan = null },
-            title = { Text("Ya usaste el escaneo gratis de hoy") },
-            text = { Text("Mira un video corto para escanear otra cuenta, o agrega los productos a mano sin costo.") },
+            title = { Text(tr("Ya usaste el escaneo gratis de hoy", "You already used the free scan for today")) },
+            text = { Text(tr("Mira un video corto para escanear otra cuenta, o agrega los productos a mano sin costo.", "Watch a short video to scan another bill, or add the products by hand for free.")) },
             confirmButton = {
                 TextButton(onClick = {
                     pendingScan = null
                     (context as? android.app.Activity)?.let { Ads.showRewarded(it) { action() } } ?: action()
-                }) { Text("Ver video") }
+                }) { Text(tr("Ver video", "Watch video")) }
             },
-            dismissButton = { TextButton(onClick = { pendingScan = null; editItem = Item(0, "", 0) }) { Text("Agregar a mano") } },
+            dismissButton = { TextButton(onClick = { pendingScan = null; editItem = Item(0, "", 0) }) { Text(tr("Agregar a mano", "Add by hand")) } },
         )
     }
-    editItem?.let { item ->
+    if (pickDate) {
+        val state = rememberDatePickerState(
+            initialSelectedDateMillis = runCatching { LocalDate.parse(draft.date).atStartOfDay(java.time.ZoneOffset.UTC).toInstant().toEpochMilli() }.getOrNull(),
+        )
+        DatePickerDialog(
+            onDismissRequest = { pickDate = false },
+            confirmButton = {
+                TextButton(onClick = {
+                    state.selectedDateMillis?.let { draft.date = java.time.Instant.ofEpochMilli(it).atZone(java.time.ZoneOffset.UTC).toLocalDate().toString() }
+                    pickDate = false
+                }) { Text(tr("Aceptar", "OK")) }
+            },
+            dismissButton = { TextButton(onClick = { pickDate = false }) { Text(tr("Cancelar", "Cancel")) } },
+        ) { DatePicker(state = state) }
+    }
+    editItem?.let { item -> key(itemKey) {
         ItemDialog(
             item = item,
             people = draft.people.toList(),
             onDismiss = { editItem = null },
             onDelete = if (item.id != 0L) ({ draft.items.removeAll { it.id == item.id }; editItem = null }) else null,
+            // "2 × Cerveza" se separa en 2 productos para poder asignar cada unidad a alguien distinto.
+            onSplit = if (item.id != 0L) ({ units, unitName ->
+                val i = draft.items.indexOfFirst { it.id == item.id }
+                if (i >= 0) {
+                    val original = draft.items[i]
+                    val each = original.price / units
+                    draft.items.removeAt(i)
+                    draft.items.addAll(i, List(units) { k ->
+                        original.copy(id = draft.newId(), name = unitName, price = if (k == 0) original.price - each * (units - 1) else each)
+                    })
+                }
+                editItem = null
+            }) else null,
+            onSaveAndNew = if (item.id == 0L) ({ name, price ->
+                draft.items += Item(draft.newId(), name, price)
+                itemKey++
+            }) else null,
         ) { name, price, weights ->
             if (item.id == 0L) draft.items += Item(draft.newId(), name, price)
             else {
@@ -524,8 +576,8 @@ fun BillScreen(draft: Draft, data: AppData, onBack: () -> Unit, onSaved: (String
             }
             editItem = null
         }
-    }
-    if (addPerson) TextDialog("Nueva persona", "Nombre", onDismiss = { addPerson = false }) { name ->
+    } }
+    if (addPerson) TextDialog(tr("Nueva persona", "New person"), tr("Nombre", "Name"), onDismiss = { addPerson = false }) { name ->
         if (name !in draft.people) draft.people += name
         if (draft.payer.isEmpty()) draft.payer = name
         addPerson = false
@@ -544,18 +596,18 @@ fun BillScreen(draft: Draft, data: AppData, onBack: () -> Unit, onSaved: (String
     }
     if (askLeave) AlertDialog(
         onDismissRequest = { askLeave = false },
-        title = { Text("¿Salir de esta cuenta?") },
+        title = { Text(tr("¿Salir de esta cuenta?", "Leave this bill?")) },
         text = {
             Column {
-                Text("Tiene cambios sin guardar.")
-                TextButton(enabled = draft.items.isNotEmpty(), onClick = { askLeave = false; startSave() }) { Text("Guardar y salir") }
-                TextButton(onClick = { askLeave = false; onBack() }) { Text("Salir sin guardar", color = MaterialTheme.colorScheme.error) }
-                TextButton(onClick = { askLeave = false }) { Text("Seguir editando") }
+                Text(tr("Tiene cambios sin guardar.", "It has unsaved changes."))
+                TextButton(enabled = draft.items.isNotEmpty(), onClick = { askLeave = false; startSave() }) { Text(tr("Guardar y salir", "Save and leave")) }
+                TextButton(onClick = { askLeave = false; onBack() }) { Text(tr("Salir sin guardar", "Leave without saving"), color = MaterialTheme.colorScheme.error) }
+                TextButton(onClick = { askLeave = false }) { Text(tr("Seguir editando", "Keep editing")) }
             }
         },
         confirmButton = {},
     )
-    if (editDiscount) MoneyDialog("Descuento", "Valor del descuento", draft.discount, onDismiss = { editDiscount = false }) {
+    if (editDiscount) MoneyDialog(tr("Descuento", "Discount"), tr("Valor del descuento", "Discount amount"), draft.discount, onDismiss = { editDiscount = false }) {
         draft.discount = it
         editDiscount = false
     }
@@ -565,32 +617,33 @@ private fun save(draft: Draft, groupId: String, result: SplitResult) {
     Store.saveBill(
         id = draft.editingId,
         groupId = groupId,
-        title = draft.title.ifBlank { "Cuenta" },
+        title = draft.title.ifBlank { tr("Cuenta", "Bill") },
         payer = draft.payer,
         total = result.collected,
         shares = result.shares.associate { it.name to it.total },
         detail = draft.toDetail(),
         pending = result.unassigned.isNotEmpty(),
+        date = draft.date,
     )
 }
 
 private fun share(context: android.content.Context, draft: Draft, r: SplitResult, data: AppData) {
-    val day = LocalDate.now().format(DateTimeFormatter.ofPattern("d MMM", Locale("es", "CO")))
+    val day = showDate(draft.date)
     val text = buildString {
-        appendLine("🧾 ${draft.title.ifBlank { "Cuenta" }} ($day)")
+        appendLine("🧾 ${draft.title.ifBlank { tr("Cuenta", "Bill") }} ($day)")
         append("Total: ${pesos(r.billTotal)}")
-        if (r.tip > 0) append(" (incluye propina ${pesos(r.tip)})")
+        if (r.tip > 0) append(tr(" (incluye propina ${pesos(r.tip)})", " (includes tip ${pesos(r.tip)})"))
         appendLine()
         appendLine()
         r.shares.forEach { s -> appendLine("${s.name}: ${pesos(s.total)}") }
         appendLine()
-        append("Pagó ${draft.payer}.")
+        append(tr("Pagó ${draft.payer}.", "Paid by ${draft.payer}."))
         appendLine()
-        append(io.github.sebasgl1.divisorcuentas.core.Reminder.paymentBlock(data.payLines(), data.sendQr()))
+        append(io.github.sebasgl1.divisorcuentas.core.Reminder.paymentBlock(data.payLines(), data.sendQr(), Lang.en))
         appendLine()
-        append("Hecho con Divisor de Cuentas")
+        append(tr("Hecho con Divisor de Cuentas", "Made with Divisor de Cuentas"))
     }
-    sendMessage(context, text, "Compartir cuenta", data.sendQr())
+    sendMessage(context, text, tr("Compartir cuenta", "Share bill"), data.sendQr())
 }
 
 @Composable
@@ -600,16 +653,16 @@ private fun ResultCard(r: SplitResult) {
         shape = RoundedCornerShape(16.dp),
     ) {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Cada uno paga", fontWeight = FontWeight.Bold, fontSize = 18.sp, color = MaterialTheme.colorScheme.onSecondaryContainer)
+            Text(tr("Cada uno paga", "Each one pays"), fontWeight = FontWeight.Bold, fontSize = 18.sp, color = MaterialTheme.colorScheme.onSecondaryContainer)
             r.shares.forEach { s ->
                 Row {
                     Column(Modifier.weight(1f)) {
                         Text(s.name, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSecondaryContainer)
                         val extra = listOfNotNull(
-                            "consumo ${pesos(s.consumed)}",
-                            if (s.tip > 0) "propina ${pesos(s.tip)}" else null,
-                            if (s.taxes > 0) "impuestos ${pesos(s.taxes)}" else null,
-                            if (s.discount > 0) "descuento −${pesos(s.discount)}" else null,
+                            tr("consumo ${pesos(s.consumed)}", "items ${pesos(s.consumed)}"),
+                            if (s.tip > 0) tr("propina ${pesos(s.tip)}", "tip ${pesos(s.tip)}") else null,
+                            if (s.taxes > 0) tr("impuestos ${pesos(s.taxes)}", "taxes ${pesos(s.taxes)}") else null,
+                            if (s.discount > 0) tr("descuento −${pesos(s.discount)}", "discount −${pesos(s.discount)}") else null,
                         ).joinToString(" · ")
                         Text(extra, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.75f))
                     }
@@ -618,12 +671,12 @@ private fun ResultCard(r: SplitResult) {
             }
             HorizontalDivider(color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.2f))
             Row {
-                Text("Total de la cuenta", modifier = Modifier.weight(1f), color = MaterialTheme.colorScheme.onSecondaryContainer)
+                Text(tr("Total de la cuenta", "Bill total"), modifier = Modifier.weight(1f), color = MaterialTheme.colorScheme.onSecondaryContainer)
                 Text(pesos(r.billTotal), fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSecondaryContainer)
             }
             if (r.roundingExtra > 0) {
                 Text(
-                    "Con el redondeo, quien pagó recibe ${pesos(r.roundingExtra)} de más.",
+                    tr("Con el redondeo, quien pagó recibe ${pesos(r.roundingExtra)} de más.", "With rounding, the payer gets ${pesos(r.roundingExtra)} extra."),
                     fontSize = 12.sp, color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.75f),
                 )
             }
@@ -638,19 +691,59 @@ fun Label(text: String) {
     Text(text.uppercase(), fontSize = 12.sp, letterSpacing = 1.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
+/** Fecha guardada (año-mes-día) como se le muestra a la persona: "12 nov" o "12 nov 2026". */
+fun showDate(iso: String, withYear: Boolean = false): String =
+    runCatching { LocalDate.parse(iso).format(DateTimeFormatter.ofPattern(if (withYear) "d MMM yyyy" else "d MMM", Lang.locale)) }.getOrDefault(iso)
+
+/** Muestra los puntos de miles mientras se escribe: 125000 se ve como 125.000. */
+private object Thousands : VisualTransformation {
+    override fun filter(text: AnnotatedString): TransformedText {
+        val raw = text.text
+        val n = raw.length
+        // Hay un punto antes del dígito i cuando lo que queda a la derecha es múltiplo de 3.
+        fun dotsUpTo(offset: Int): Int = (1..minOf(offset, n - 1)).count { (n - it) % 3 == 0 }
+        val shown = buildString {
+            raw.forEachIndexed { i, c ->
+                if (i > 0 && (n - i) % 3 == 0) append('.')
+                append(c)
+            }
+        }
+        val mapping = object : OffsetMapping {
+            override fun originalToTransformed(offset: Int): Int = (offset + dotsUpTo(offset)).coerceIn(0, shown.length)
+            override fun transformedToOriginal(offset: Int): Int {
+                var o = 0
+                while (o < n && o + 1 + dotsUpTo(o + 1) <= offset) o++
+                return o
+            }
+        }
+        return TransformedText(AnnotatedString(shown), mapping)
+    }
+}
+
+/** Campo para escribir plata, con puntos de miles. */
 @Composable
-private fun MoneyField(label: String, value: Long, onChange: (Long) -> Unit) {
+fun MoneyField(label: String, value: Long, supporting: String? = null, onChange: (Long) -> Unit) {
+    val support: (@Composable () -> Unit)? = if (supporting != null) ({ Text(supporting) }) else null
     OutlinedTextField(
         value = if (value == 0L) "" else value.toString(),
         onValueChange = { t -> onChange(t.filter(Char::isDigit).take(10).toLongOrNull() ?: 0L) },
         label = { Text(label) }, singleLine = true,
+        prefix = { Text("$") },
+        visualTransformation = Thousands,
+        supportingText = support,
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
         modifier = Modifier.fillMaxWidth(),
     )
 }
 
 @Composable
-private fun ItemDialog(item: Item, people: List<String>, onDismiss: () -> Unit, onDelete: (() -> Unit)?, onSave: (String, Long, Map<String, Int>) -> Unit) {
+private fun ItemDialog(
+    item: Item, people: List<String>, onDismiss: () -> Unit, onDelete: (() -> Unit)?,
+    onSplit: ((Int, String) -> Unit)?, onSaveAndNew: ((String, Long) -> Unit)?,
+    onSave: (String, Long, Map<String, Int>) -> Unit,
+) {
+    // "3 × Cerveza": se puede separar en 3 productos de una unidad.
+    val units = Regex("""^(\d{1,2}) × (.+)$""").find(item.name)?.let { m -> (m.groupValues[1].toInt() to m.groupValues[2]).takeIf { it.first in 2..20 } }
     var name by remember { mutableStateOf(item.name) }
     var price by remember { mutableStateOf(item.price) }
     val sharedBy = people.filter { it in item.people }
@@ -658,18 +751,18 @@ private fun ItemDialog(item: Item, people: List<String>, onDismiss: () -> Unit, 
     var showParts by remember { mutableStateOf(weights.values.any { it > 1 }) }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (item.id == 0L) "Agregar producto" else "Editar producto") },
+        title = { Text(if (item.id == 0L) tr("Agregar producto", "Add product") else tr("Editar producto", "Edit product")) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Producto") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                MoneyField("Precio", price) { price = it }
+                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text(tr("Producto", "Product")) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                MoneyField(tr("Precio", "Price"), price) { price = it }
                 // Partes desiguales: solo aparece si el producto ya está repartido entre 2 o más.
                 if (sharedBy.size >= 2) {
                     if (!showParts) {
-                        TextButton(onClick = { showParts = true }) { Text("¿Partes desiguales?") }
+                        TextButton(onClick = { showParts = true }) { Text(tr("¿Partes desiguales?", "Unequal parts?")) }
                     } else {
                         val total = weights.values.sum().coerceAtLeast(1)
-                        Text("Partes de cada uno", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(tr("Partes de cada uno", "Parts for each person"), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         sharedBy.forEach { p ->
                             val w = weights[p] ?: 1
                             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -684,15 +777,25 @@ private fun ItemDialog(item: Item, people: List<String>, onDismiss: () -> Unit, 
                         }
                     }
                 }
-                onDelete?.let { del -> TextButton(onClick = del) { Text("Eliminar producto", color = MaterialTheme.colorScheme.error) } }
+                if (onSplit != null && units != null) {
+                    TextButton(onClick = { onSplit(units.first, units.second) }) {
+                        Text(tr("Separar en ${units.first} unidades de ${pesos(item.price / units.first)}", "Split into ${units.first} units of ${pesos(item.price / units.first)}"))
+                    }
+                }
+                if (onSaveAndNew != null) {
+                    TextButton(enabled = name.isNotBlank() && price > 0, onClick = { onSaveAndNew(name.trim(), price) }) {
+                        Text(tr("Guardar y agregar otro", "Save and add another"))
+                    }
+                }
+                onDelete?.let { del -> TextButton(onClick = del) { Text(tr("Eliminar producto", "Delete product"), color = MaterialTheme.colorScheme.error) } }
             }
         },
         confirmButton = {
             TextButton(enabled = name.isNotBlank() && price > 0, onClick = {
                 onSave(name.trim(), price, weights.filterValues { it > 1 }.toMap())
-            }) { Text("Guardar") }
+            }) { Text(tr("Guardar", "Save")) }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(tr("Cancelar", "Cancel")) } },
     )
 }
 
@@ -703,8 +806,8 @@ private fun MoneyDialog(title: String, label: String, initial: Long, onDismiss: 
         onDismissRequest = onDismiss,
         title = { Text(title) },
         text = { MoneyField(label, value) { value = it } },
-        confirmButton = { TextButton(onClick = { onSave(value) }) { Text("Guardar") } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } },
+        confirmButton = { TextButton(onClick = { onSave(value) }) { Text(tr("Guardar", "Save")) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(tr("Cancelar", "Cancel")) } },
     )
 }
 
@@ -715,21 +818,21 @@ private fun SaveDialog(title: String, needsGroup: Boolean, unfinished: Boolean, 
     var group by remember { mutableStateOf("") }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Guardar cuenta") },
+        title = { Text(tr("Guardar cuenta", "Save bill")) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                OutlinedTextField(value = name, onValueChange = { name = it.take(60) }, label = { Text("Nombre: Cumple de Santi…") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = name, onValueChange = { name = it.take(60) }, label = { Text(tr("Nombre: Cumple de Santi…", "Name: Santi birthday…")) }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 if (needsGroup) {
-                    OutlinedTextField(value = group, onValueChange = { group = it.take(60) }, label = { Text("Grupo donde se guarda: Amigos…") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    Text("Se crea un grupo con las personas de esta cuenta. Ahí quedan la cuenta y los saldos.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    OutlinedTextField(value = group, onValueChange = { group = it.take(60) }, label = { Text(tr("Grupo donde se guarda: Amigos…", "Group to save it in: Friends…")) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    Text(tr("Se crea un grupo con las personas de esta cuenta. Ahí quedan la cuenta y los saldos.", "A group is created with the people on this bill. The bill and the balances live there."), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                if (unfinished) Text("Faltan productos por asignar: se guarda como \"sin terminar\" y la puedes abrir después desde el grupo.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (unfinished) Text(tr("Faltan productos por asignar: se guarda como \"sin terminar\" y la puedes abrir después desde el grupo.", "Some products are not assigned: it is saved as \"unfinished\" and you can open it later from the group."), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         },
         confirmButton = {
-            TextButton(enabled = name.isNotBlank() && (!needsGroup || group.isNotBlank()), onClick = { onSave(name.trim(), group.trim()) }) { Text("Guardar") }
+            TextButton(enabled = name.isNotBlank() && (!needsGroup || group.isNotBlank()), onClick = { onSave(name.trim(), group.trim()) }) { Text(tr("Guardar", "Save")) }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(tr("Cancelar", "Cancel")) } },
     )
 }
 
@@ -740,7 +843,7 @@ fun TextDialog(title: String, label: String, initial: String = "", onDismiss: ()
         onDismissRequest = onDismiss,
         title = { Text(title) },
         text = { OutlinedTextField(value = value, onValueChange = { value = it }, label = { Text(label) }, singleLine = true, modifier = Modifier.fillMaxWidth()) },
-        confirmButton = { TextButton(enabled = value.isNotBlank(), onClick = { onSave(value.trim()) }) { Text("Guardar") } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } },
+        confirmButton = { TextButton(enabled = value.isNotBlank(), onClick = { onSave(value.trim()) }) { Text(tr("Guardar", "Save")) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(tr("Cancelar", "Cancel")) } },
     )
 }

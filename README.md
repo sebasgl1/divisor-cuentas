@@ -2,6 +2,16 @@
 
 App Android para dividir la cuenta entre amigos: foto a la cuenta, cada quien marca lo suyo, propina ajustable y resumen para WhatsApp. Lleva los saldos por grupo. Todo funciona en el teléfono, sin cuentas ni servidor.
 
+## Versión 0.6
+- Cambiar el nombre de una persona sin perder su historial: toca su nombre en los saldos y "Cambiar nombre". Si al editar el grupo sale un nombre y entra otro, la app pregunta si es la misma persona.
+- "Yo soy X" en la pantalla principal: cuánto te deben y cuánto debes sumando todos los grupos.
+- Copia de seguridad: guardar todo en un archivo y recuperarlo en otro teléfono (pantalla principal). El código QR no va en la copia.
+- Banner fijo en el borde de abajo (antes quedaba al final del desplazamiento).
+- "Sin anuncios por 24 horas" solo se da si de verdad se vio el video.
+- Detalles de uso: puntos de miles al escribir valores, fecha de la cuenta editable, "Guardar y agregar otro" producto, y separar "3 × Cerveza" en 3 productos.
+- Español e inglés (`data/Lang.kt`, función `tr(es, en)`): sigue el idioma del teléfono y se puede cambiar en la pantalla principal.
+- Preparación para Google Play: política de privacidad en `docs/privacidad.html` y paquete firmado `.aab` en el flujo de GitHub cuando existan los secretos de la llave.
+
 ## Versión 0.5
 - Guardar la cuenta con nombre ("Cumple de Santi") dentro del grupo, incluso sin terminar: queda en el historial marcada "sin terminar", no cuenta en los saldos y se abre para completarla o corregirla.
 - La cuenta en curso se guarda sola: girar el teléfono, salir o que el sistema cierre la app ya no la borra. Al salir con cambios pregunta si guardar.
@@ -32,14 +42,21 @@ App Android para dividir la cuenta entre amigos: foto a la cuenta, cada quien ma
   "sin anuncios por 24 horas" a cambio de un video; aviso de consentimiento de Google (UMP). Nada de anuncios al abrir la app.
 
 ## Pruebas de la lógica
-`coretest/Main.kt` prueba la división, el lector de cuentas, los saldos con abonos y préstamos y las partes desiguales, las reglas de anuncios, el mensaje de cobro y los medios de pago (63 casos, incluida una factura real con impoconsumo aparte).
+`coretest/Main.kt` prueba la división, el lector de cuentas, los saldos con abonos y préstamos y las partes desiguales, las reglas de anuncios, el mensaje de cobro y los medios de pago (66 casos, incluida una factura real con impoconsumo aparte).
 
 ## Cómo obtener el APK
 Cada push a `main` compila la app en GitHub Actions y la publica como versión descargable.
 Enlace directo a la última versión: https://github.com/sebasgl1/divisor-cuentas/releases/latest/download/divisor-cuentas.apk
 
+## Publicar en Google Play
+- Política de privacidad: `docs/privacidad.html`, publicada con GitHub Pages (carpeta `/docs` de `main`) en https://sebasgl1.github.io/divisor-cuentas/privacidad.html
+- Paquete firmado: el flujo de GitHub genera `divisor-cuentas.aab` cuando el repositorio tiene los secretos `KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS` y `KEY_PASSWORD` (llave de subida). Sin ellos solo se genera el APK de prueba.
+- `app-ads.txt`: se crea en `docs/app-ads.txt` cuando exista la cuenta de AdMob (necesita el código de editor `pub-…`).
+- Formulario de seguridad de datos de Play: la app no recoge datos; AdMob recoge identificador de publicidad, datos del dispositivo e interacción con anuncios.
+
 ## Pendiente
+- Cuenta de Google Play y de AdMob; llave de subida y sus secretos en GitHub.
 - Cambiar los IDs de prueba por los de la cuenta de AdMob al pasar a producción (durante la prueba cerrada se quedan los de prueba).
 - Compra única para quitar anuncios.
-- Política de privacidad y app-ads.txt (GitHub Pages).
-- Textos en inglés.
+- `app-ads.txt` con el código de editor de AdMob.
+- La app trabaja en pesos sin decimales también en inglés.

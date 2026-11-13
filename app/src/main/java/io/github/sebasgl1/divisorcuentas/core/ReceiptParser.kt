@@ -30,8 +30,8 @@ object ReceiptParser {
 
     // Todas las palabras clave se comparan como PALABRAS COMPLETAS: "tel" no debe coincidir con "Pastel"
     // ni "iva" con "Chivas".
-    private val taxWords = setOf("impoconsumo", "iva", "impuesto", "impuestos", "inc", "ico", "ipoconsumo")
-    private val discountWords = setOf("descuento", "descuentos", "dcto", "dto", "dscto")
+    private val taxWords = setOf("impoconsumo", "iva", "impuesto", "impuestos", "inc", "ico", "ipoconsumo", "tax", "taxes", "vat")
+    private val discountWords = setOf("descuento", "descuentos", "dcto", "dto", "dscto", "discount")
     // Palabras que pueden acompañar a "servicio" cuando es la propina ("Servicio voluntario 10%").
     private val tipCompanions = setOf("valor", "voluntario", "voluntaria", "sugerido", "sugerida", "incluido", "incluida", "de", "del", "opcional")
     // Palabras que pueden acompañar a "total" cuando es el total de la cuenta y no un producto ("Total Burger").
@@ -88,7 +88,8 @@ object ReceiptParser {
             val first = w.firstOrNull() ?: ""
             val isSubtotal = first == "subtotal" || (first == "sub" && w.getOrNull(1) == "total")
             val isTotal = first == "total" && w.drop(1).all { it in totalCompanions }
-            val isTip = "propina" in w || ("servicio" in w && w.all { it == "servicio" || it in tipCompanions })
+            val isTip = "propina" in w || ((first == "tip" || first == "gratuity") && w.drop(1).all { it == "included" || it == "suggested" || it == "amount" }) || ("servicio" in w && w.all { it == "servicio" || it in tipCompanions }) ||
+                (first == "service" && w.drop(1).all { it == "charge" || it == "fee" || it == "included" })
             val isTax = w.any { it in taxWords } && w.size <= 4
 
             when {

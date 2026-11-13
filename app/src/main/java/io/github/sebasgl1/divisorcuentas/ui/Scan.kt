@@ -1,5 +1,7 @@
 package io.github.sebasgl1.divisorcuentas.ui
 
+import io.github.sebasgl1.divisorcuentas.data.Lang
+import io.github.sebasgl1.divisorcuentas.data.tr
 import android.content.Context
 import android.net.Uri
 import androidx.core.content.FileProvider
@@ -24,7 +26,7 @@ object Scanner {
         val image = try {
             InputImage.fromFilePath(context, uri)
         } catch (e: Exception) {
-            onError("No se pudo abrir la foto.")
+            onError(tr("No se pudo abrir la foto.", "The photo could not be opened."))
             return
         }
         TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
@@ -37,6 +39,6 @@ object Scanner {
                 }
                 onResult(ReceiptParser.parse(lines))
             }
-            .addOnFailureListener { onError("No se pudo leer la cuenta. Intenta con más luz y la cuenta derecha.") }
+            .addOnFailureListener { onError(tr("No se pudo leer la cuenta. Intenta con más luz y la cuenta derecha.", "The bill could not be read. Try more light and a straight receipt.")) }
     }
 }

@@ -10,7 +10,7 @@ object Reminder {
      * De toda la historia de una persona (en orden), deja solo lo que explica su deuda de hoy:
      * lo ocurrido desde la última vez que estuvo al día. Si en ese momento tenía saldo a favor, se incluye.
      */
-    fun pending(events: List<LedgerEvent>): List<LedgerEvent> {
+    fun pending(events: List<LedgerEvent>, carryLabel: String = "Saldo a favor"): List<LedgerEvent> {
         var running = 0L
         var cut = 0
         var carry = 0L
@@ -19,7 +19,7 @@ object Reminder {
             if (running >= 0) { cut = i + 1; carry = running }
         }
         val rest = events.drop(cut)
-        return if (carry > 0) listOf(LedgerEvent("Saldo a favor", "", carry)) + rest else rest
+        return if (carry > 0) listOf(LedgerEvent(carryLabel, "", carry)) + rest else rest
     }
 
     /** @param lines lo pendiente (ver [pending]); cada fecha ya viene escrita como se va a mostrar. */
@@ -32,27 +32,34 @@ object Reminder {
         payLines: List<String>,
         withQr: Boolean,
         money: (Long) -> String,
+        en: Boolean = false,
     ): String = buildString {
-        append("Hola $debtor 👋 ")
-        append(if (payee != null) "Te quedan pendientes ${money(owed)} para $payee" else "Te quedan pendientes ${money(owed)}")
-        appendLine(" de las cuentas de $group:")
+        if (en) {
+            append("Hi $debtor 👋 ")
+            append(if (payee != null) "You still owe ${money(owed)} to $payee" else "You still owe ${money(owed)}")
+            appendLine(" from the $group bills:")
+        } else {
+            append("Hola $debtor 👋 ")
+            append(if (payee != null) "Te quedan pendientes ${money(owed)} para $payee" else "Te quedan pendientes ${money(owed)}")
+            appendLine(" de las cuentas de $group:")
+        }
         lines.forEach { e ->
             val date = if (e.date.isNotBlank()) " (${e.date})" else ""
             appendLine(if (e.delta < 0) "• ${e.label}$date: ${money(-e.delta)}" else "• ${e.label}$date: −${money(e.delta)}")
         }
-        appendPayment(payLines, withQr)
+        appendPayment(payLines, withQr, en)
         appendLine()
-        append("Hecho con Divisor de Cuentas")
+        append(if (en) "Made with Divisor de Cuentas" else "Hecho con Divisor de Cuentas")
     }
 
     /** Bloque "Para pagar" con los medios de pago elegidos. */
-    fun StringBuilder.appendPayment(payLines: List<String>, withQr: Boolean) {
+    fun StringBuilder.appendPayment(payLines: List<String>, withQr: Boolean, en: Boolean = false) {
         if (payLines.isEmpty() && !withQr) return
         appendLine()
-        appendLine("Para pagar:")
+        appendLine(if (en) "To pay:" else "Para pagar:")
         payLines.forEach { appendLine("• $it") }
-        if (withQr) appendLine("• Código QR adjunto")
+        if (withQr) appendLine(if (en) "• QR code attached" else "• Código QR adjunto")
     }
 
-    fun paymentBlock(payLines: List<String>, withQr: Boolean): String = buildString { appendPayment(payLines, withQr) }
+    fun paymentBlock(payLines: List<String>, withQr: Boolean, en: Boolean = false): String = buildString { appendPayment(payLines, withQr, en) }
 }

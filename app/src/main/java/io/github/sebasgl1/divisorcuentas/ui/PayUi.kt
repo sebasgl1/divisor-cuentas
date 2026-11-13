@@ -1,5 +1,7 @@
 package io.github.sebasgl1.divisorcuentas.ui
 
+import io.github.sebasgl1.divisorcuentas.data.Lang
+import io.github.sebasgl1.divisorcuentas.data.tr
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
@@ -74,7 +76,7 @@ fun sendMessage(context: Context, text: String, title: String, withQr: Boolean) 
     }
 }
 
-/** "Para cobrar" en la pantalla principal: medios de pago guardados y el código QR. */
+/** tr("Para cobrar", "To get paid") en la pantalla principal: medios de pago guardados y el código QR. */
 @Composable
 fun PaySection(data: AppData) {
     val context = LocalContext.current
@@ -85,33 +87,33 @@ fun PaySection(data: AppData) {
         if (uri != null) qrError = !Store.setQr(context, uri)
     }
 
-    Label("Para cobrar")
+    Label(tr("Para cobrar", "To get paid"))
     if (data.settings.payMethods.isEmpty()) {
-        Text("Guarda tus cuentas, llave Bre-B o Nequi para mandarlas al compartir.", fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(tr("Guarda tus cuentas, llave Bre-B o Nequi para mandarlas al compartir.", "Save your accounts, Bre-B key or Nequi to send them when sharing."), fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
     data.settings.payMethods.forEach { m ->
         Row(Modifier.fillMaxWidth().clickable { editing = m }.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(m.line(), fontSize = 14.sp, modifier = Modifier.weight(1f))
-            Text("Editar", color = MaterialTheme.colorScheme.primary, fontSize = 14.sp)
+            Text(tr("Editar", "Edit"), color = MaterialTheme.colorScheme.primary, fontSize = 14.sp)
         }
     }
-    OutlinedButton(onClick = { editing = PayMethod("", PayFormat.ACCOUNT) }, modifier = Modifier.fillMaxWidth()) { Text("+ Agregar medio de pago") }
+    OutlinedButton(onClick = { editing = PayMethod("", PayFormat.ACCOUNT) }, modifier = Modifier.fillMaxWidth()) { Text(tr("+ Agregar medio de pago", "+ Add payment method")) }
 
     if (data.settings.hasQr) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             QrThumb(data.settings.qrVersion, 96)
             Column {
-                Text("Código QR para cobrar", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-                TextButton(onClick = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }) { Text("Cambiar") }
-                TextButton(onClick = { confirmQr = true }) { Text("Quitar", color = MaterialTheme.colorScheme.error) }
+                Text(tr("Código QR para cobrar", "QR code to get paid"), fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                TextButton(onClick = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }) { Text(tr("Cambiar", "Change")) }
+                TextButton(onClick = { confirmQr = true }) { Text(tr("Quitar", "Remove"), color = MaterialTheme.colorScheme.error) }
             }
         }
     } else {
         OutlinedButton(onClick = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }, modifier = Modifier.fillMaxWidth()) {
-            Text("+ Agregar código QR (imagen)")
+            Text(tr("+ Agregar código QR (imagen)", "+ Add QR code (image)"))
         }
     }
-    if (qrError) Text("No pude guardar esa imagen. Prueba con otra.", fontSize = 13.sp, color = MaterialTheme.colorScheme.error)
+    if (qrError) Text(tr("No pude guardar esa imagen. Prueba con otra.", "I could not save that image. Try another one."), fontSize = 13.sp, color = MaterialTheme.colorScheme.error)
 
     editing?.let { m ->
         PayMethodDialog(m, onDismiss = { editing = null }, onDelete = if (m.id.isNotEmpty()) ({ Store.deletePayMethod(m.id); editing = null }) else null) {
@@ -121,10 +123,10 @@ fun PaySection(data: AppData) {
     }
     if (confirmQr) AlertDialog(
         onDismissRequest = { confirmQr = false },
-        title = { Text("¿Quitar el código QR?") },
-        text = { Text("Se borra de la app. Lo puedes volver a agregar cuando quieras.") },
-        confirmButton = { TextButton(onClick = { Store.removeQr(context); confirmQr = false }) { Text("Quitar", color = MaterialTheme.colorScheme.error) } },
-        dismissButton = { TextButton(onClick = { confirmQr = false }) { Text("Cancelar") } },
+        title = { Text(tr("¿Quitar el código QR?", "Remove the QR code?")) },
+        text = { Text(tr("Se borra de la app. Lo puedes volver a agregar cuando quieras.", "It is deleted from the app. You can add it again anytime.")) },
+        confirmButton = { TextButton(onClick = { Store.removeQr(context); confirmQr = false }) { Text(tr("Quitar", "Remove"), color = MaterialTheme.colorScheme.error) } },
+        dismissButton = { TextButton(onClick = { confirmQr = false }) { Text(tr("Cancelar", "Cancel")) } },
     )
 }
 
@@ -134,7 +136,7 @@ fun PaySection(data: AppData) {
 fun PayChips(data: AppData) {
     val methods = data.settings.payMethods
     if (methods.isEmpty() && !data.settings.hasQr) {
-        Text("Agrega tus medios de pago en la pantalla principal, en \"Para cobrar\".", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(tr("Agrega tus medios de pago en la pantalla principal, en \"Para cobrar\".", "Add your payment methods on the main screen, under \"To get paid\"."), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         return
     }
     val sel = data.selectedPay()
@@ -142,16 +144,16 @@ fun PayChips(data: AppData) {
         methods.forEach { m ->
             FilterChip(selected = m.id in sel, onClick = { Store.togglePay(m.id) }, label = { Text(shortName(m)) })
         }
-        if (data.settings.hasQr) FilterChip(selected = QR_ID in sel, onClick = { Store.togglePay(QR_ID) }, label = { Text("Código QR") })
+        if (data.settings.hasQr) FilterChip(selected = QR_ID in sel, onClick = { Store.togglePay(QR_ID) }, label = { Text(tr("Código QR", "QR code")) })
     }
 }
 
 private fun shortName(m: PayMethod): String = when (m.kind) {
-    PayFormat.ACCOUNT -> listOf(m.bank, m.accountType).filter { it.isNotBlank() }.joinToString(" ").ifBlank { "Cuenta" }
-    PayFormat.KEY -> "Llave Bre-B"
+    PayFormat.ACCOUNT -> listOf(m.bank, if (Lang.en && m.accountType.isNotBlank()) (if (m.accountType == "Corriente") "Checking" else "Savings") else m.accountType).filter { it.isNotBlank() }.joinToString(" ").ifBlank { tr("Cuenta", "Account") }
+    PayFormat.KEY -> tr("Llave Bre-B", "Bre-B key")
     PayFormat.NEQUI -> "Nequi"
     PayFormat.DAVIPLATA -> "Daviplata"
-    else -> m.bank.ifBlank { "Otro" }
+    else -> m.bank.ifBlank { tr("Otro", "Other") }
 }
 
 @Composable
@@ -170,7 +172,7 @@ private fun QrThumb(version: Int, sizeDp: Int) {
         }
     }
     bitmap?.let {
-        Image(it.asImageBitmap(), contentDescription = "Código QR", contentScale = ContentScale.Crop,
+        Image(it.asImageBitmap(), contentDescription = tr("Código QR", "QR code"), contentScale = ContentScale.Crop,
             modifier = Modifier.size(sizeDp.dp).clip(RoundedCornerShape(8.dp)))
     }
 }
@@ -188,32 +190,42 @@ private fun PayMethodDialog(initial: PayMethod, onDismiss: () -> Unit, onDelete:
     val valid = number.isNotBlank() && (!isAccount || bank.isNotBlank())
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (initial.id.isEmpty()) "Nuevo medio de pago" else "Editar medio de pago") },
+        title = { Text(if (initial.id.isEmpty()) tr("Nuevo medio de pago", "New payment method") else tr("Editar medio de pago", "Edit payment method")) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    PayFormat.kinds.forEach { (k, label) -> FilterChip(selected = kind == k, onClick = { kind = k }, label = { Text(label) }) }
+                    PayFormat.kinds.forEach { (k, label) ->
+                        val shown = when (k) {
+                            PayFormat.ACCOUNT -> tr(label, "Bank account")
+                            PayFormat.KEY -> tr(label, "Bre-B key")
+                            PayFormat.OTHER -> tr(label, "Other")
+                            else -> label
+                        }
+                        FilterChip(selected = kind == k, onClick = { kind = k }, label = { Text(shown) })
+                    }
                 }
                 if (isAccount) {
-                    OutlinedTextField(value = bank, onValueChange = { bank = it }, label = { Text("Banco") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = bank, onValueChange = { bank = it }, label = { Text(tr("Banco", "Bank")) }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         PayFormat.banks.forEach { b -> FilterChip(selected = bank == b, onClick = { bank = b }, label = { Text(b, fontSize = 12.sp) }) }
                     }
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf("Ahorros", "Corriente").forEach { t -> FilterChip(selected = type == t, onClick = { type = t }, label = { Text(t) }) }
+                        listOf("Ahorros", "Corriente").forEach { t ->
+                            FilterChip(selected = type == t, onClick = { type = t }, label = { Text(if (t == "Ahorros") tr(t, "Savings") else tr(t, "Checking")) })
+                        }
                     }
                 } else if (kind == PayFormat.OTHER) {
-                    OutlinedTextField(value = bank, onValueChange = { bank = it }, label = { Text("Nombre: Movii, PayPal…") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = bank, onValueChange = { bank = it }, label = { Text(tr("Nombre: Movii, PayPal…", "Name: Movii, PayPal…")) }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 }
                 OutlinedTextField(
                     value = number, onValueChange = { number = it.take(40) },
                     label = {
                         Text(
                             when (kind) {
-                                PayFormat.ACCOUNT -> "Número de cuenta"
-                                PayFormat.KEY -> "Llave (celular, cédula, correo o @alias)"
-                                PayFormat.NEQUI, PayFormat.DAVIPLATA -> "Número de celular"
-                                else -> "Número o usuario"
+                                PayFormat.ACCOUNT -> tr("Número de cuenta", "Account number")
+                                PayFormat.KEY -> tr("Llave (celular, cédula, correo o @alias)", "Key (phone, ID, email or @alias)")
+                                PayFormat.NEQUI, PayFormat.DAVIPLATA -> tr("Número de celular", "Phone number")
+                                else -> tr("Número o usuario", "Number or username")
                             },
                         )
                     },
@@ -221,11 +233,11 @@ private fun PayMethodDialog(initial: PayMethod, onDismiss: () -> Unit, onDelete:
                     keyboardOptions = KeyboardOptions(keyboardType = if (kind == PayFormat.KEY || kind == PayFormat.OTHER) KeyboardType.Text else KeyboardType.Number),
                     modifier = Modifier.fillMaxWidth(),
                 )
-                OutlinedTextField(value = holder, onValueChange = { holder = it.take(40) }, label = { Text("A nombre de (opcional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                Text(PayFormat.line(kind, bank, if (isAccount) type else "", number, holder).ifBlank { " " }, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                OutlinedTextField(value = holder, onValueChange = { holder = it.take(40) }, label = { Text(tr("A nombre de (opcional)", "Account holder (optional)")) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                Text(PayFormat.line(kind, bank, if (isAccount) type else "", number, holder, Lang.en).ifBlank { " " }, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 onDelete?.let { del ->
                     TextButton(onClick = { if (askDelete) del() else askDelete = true }) {
-                        Text(if (askDelete) "Toca otra vez para eliminar" else "Eliminar", color = MaterialTheme.colorScheme.error)
+                        Text(if (askDelete) tr("Toca otra vez para eliminar", "Tap again to delete") else tr("Eliminar", "Delete"), color = MaterialTheme.colorScheme.error)
                     }
                 }
             }
@@ -233,8 +245,8 @@ private fun PayMethodDialog(initial: PayMethod, onDismiss: () -> Unit, onDelete:
         confirmButton = {
             TextButton(enabled = valid, onClick = {
                 onSave(PayMethod(initial.id, kind, if (isAccount || kind == PayFormat.OTHER) bank.trim() else "", if (isAccount) type else "", number.trim(), holder.trim()))
-            }) { Text("Guardar") }
+            }) { Text(tr("Guardar", "Save")) }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(tr("Cancelar", "Cancel")) } },
     )
 }

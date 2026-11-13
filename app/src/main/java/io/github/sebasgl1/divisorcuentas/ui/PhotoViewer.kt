@@ -1,5 +1,7 @@
 package io.github.sebasgl1.divisorcuentas.ui
 
+import io.github.sebasgl1.divisorcuentas.data.Lang
+import io.github.sebasgl1.divisorcuentas.data.tr
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -58,7 +60,7 @@ fun PhotoViewer(uri: Uri, version: Int, onClose: () -> Unit) {
             } else {
                 Image(
                     bitmap = b.asImageBitmap(),
-                    contentDescription = "Foto de la cuenta",
+                    contentDescription = tr("Foto de la cuenta", "Photo of the bill"),
                     contentScale = ContentScale.Fit,
                     modifier = Modifier
                         .fillMaxSize()
@@ -72,7 +74,7 @@ fun PhotoViewer(uri: Uri, version: Int, onClose: () -> Unit) {
                 )
             }
             Row(Modifier.fillMaxWidth().padding(16.dp).align(Alignment.BottomCenter)) {
-                Button(onClick = onClose, modifier = Modifier.fillMaxWidth()) { Text("Volver a la cuenta") }
+                Button(onClick = onClose, modifier = Modifier.fillMaxWidth()) { Text(tr("Volver a la cuenta", "Back to the bill")) }
             }
         }
     }

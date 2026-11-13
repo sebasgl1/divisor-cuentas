@@ -203,4 +203,11 @@ fun main() {
     // ---- Redondeo: lo que sobra es solo lo de quienes no pagaron ----
     val rr = Splitter.split(SplitInput(listOf("A", "B", "C"), listOf(Item(1, "X", 100000, setOf("A", "B", "C"))), TipMode.PERCENT, 10, roundTo = 1000, payer = "A"))
     check(rr.roundingExtra == 666L, "110.000 entre 3 redondeando a 1.000: sobran 666, no 1.000")
+
+    // ---- Inglés ----
+    val en = Reminder.text("Adri", 15000, "Sebas", "Friends", listOf(LedgerEvent("BBQ", "Oct 20", -25000)), listOf("Nequi: 300"), true, { "$" + it }, en = true)
+    check(en.startsWith("Hi Adri") && en.contains("You still owe $15000 to Sebas") && en.contains("To pay:") && en.contains("QR code attached"), "mensaje de cobro en inglés")
+    check(PayFormat.line(PayFormat.ACCOUNT, "Bancolombia", "Ahorros", "123", "Ana", en = true) == "Bancolombia · Savings account · 123 · account holder: Ana", "medio de pago en inglés")
+    val pe = ReceiptParser.parseRows(listOf("BURGER 30.000", "PIZZA 40.000", "TIP TOP SANDWICH 20.000", "SUBTOTAL 90.000", "TIP 9.000", "TOTAL 99.000"))
+    check(pe.items.size == 3 && pe.tip == 9000L && pe.total == 99000L, "cuenta con palabras en inglés (tip)")
 }

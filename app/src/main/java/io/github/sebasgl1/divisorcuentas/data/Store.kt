@@ -58,6 +58,7 @@ data class SavedDraft(
     val payer: String = "",
     val detail: BillDetail,
     val photo: String? = null,
+    val date: String = "",
 )
 
 /**
@@ -96,7 +97,7 @@ data class PayMethod(
     val number: String = "",        // número de cuenta, llave o celular
     val holder: String = "",        // a nombre de (opcional)
 ) {
-    fun line() = PayFormat.line(kind, bank, accountType, number, holder)
+    fun line() = PayFormat.line(kind, bank, accountType, number, holder, Lang.en)
 }
 
 const val QR_ID = "qr"
@@ -113,6 +114,8 @@ data class Settings(
     val firstUse: Long = 0,         // cuándo se abrió la app por primera vez (ms)
     val lastInterstitial: Long = 0, // cuándo salió el último anuncio grande (ms)
     val noAdsUntil: Long = 0,       // "sin anuncios por 24 horas" hasta este momento (ms)
+    val me: String = "",            // "Yo soy X": nombre de quien usa la app, para ver sus totales
+    val lang: String = "",          // "es", "en" o "" (idioma del teléfono)
 )
 
 @Serializable
@@ -157,6 +160,7 @@ object Store {
     private val _data = MutableStateFlow(AppData())
     val data: StateFlow<AppData> = _data
     private var file: File? = null
+    private var dir: File? = null
 
     /** Aviso para mostrar una vez si hubo problemas al leer los datos guardados. */
     private val _notice = MutableStateFlow<String?>(null)
@@ -175,6 +179,7 @@ object Store {
         val f = File(context.filesDir, "divisor.json")
         val backup = File(context.filesDir, "divisor.respaldo.json")
         file = f
+        dir = context.filesDir
         val main = parse(f)
         _data.value = when {
             main != null -> {
@@ -187,14 +192,15 @@ object Store {
                 if (f.exists() && f.length() > 0) {
                     // El archivo está dañado: se aparta (no se borra) y se usa la copia de respaldo.
                     try { f.copyTo(File(context.filesDir, "divisor.danado.${System.currentTimeMillis()}.json"), overwrite = true) } catch (e: Exception) { }
-                    _notice.value = if (saved != null) "Los datos guardados estaban dañados. Recuperé la copia de respaldo de la última vez que abriste la app."
-                    else "No pude leer los datos guardados y no había copia de respaldo. La app empezó de cero."
+                    _notice.value = if (saved != null) tr("Los datos guardados estaban dañados. Recuperé la copia de respaldo de la última vez que abriste la app.", "The saved data was damaged. I restored the backup from the last time you opened the app.")
+                    else tr("No pude leer los datos guardados y no había copia de respaldo. La app empezó de cero.", "I could not read the saved data and there was no backup. The app started from scratch.")
                 } else if (saved != null) {
-                    _notice.value = "Recuperé tus datos desde la copia de respaldo."
+                    _notice.value = tr("Recuperé tus datos desde la copia de respaldo.", "I restored your data from the backup.")
                 }
                 saved ?: AppData()
             }
         }
+        Lang.use(_data.value.settings.lang)
         if (_data.value.let { d -> d.bills.any { it.settled } || d.payments.any { it.settled } }) update { migrateSettled(it) }
         // La llave única de antes pasa a ser el primer medio de pago.
         if (_data.value.settings.payKey.isNotBlank() && _data.value.settings.payMethods.isEmpty()) update { d ->
@@ -220,7 +226,7 @@ object Store {
             }
             if (!tmp.renameTo(f)) { tmp.copyTo(f, overwrite = true); tmp.delete() }
         } catch (e: Exception) {
-            _notice.value = "No pude guardar los cambios en el teléfono. Revisa si queda espacio libre."
+            _notice.value = tr("No pude guardar los cambios en el teléfono. Revisa si queda espacio libre.", "I could not save the changes on the phone. Check if there is free space.")
         }
     }
 
@@ -271,13 +277,80 @@ object Store {
     }
 
     /** Guarda una cuenta nueva o, si `id` ya existe, la reemplaza (conserva la fecha). */
-    fun saveBill(id: String?, groupId: String, title: String, payer: String, total: Long, shares: Map<String, Long>, detail: BillDetail?, pending: Boolean = false) = update { d ->
+    fun saveBill(id: String?, groupId: String, title: String, payer: String, total: Long, shares: Map<String, Long>, detail: BillDetail?, pending: Boolean = false, date: String? = null) = update { d ->
         val old = d.bills.firstOrNull { it.id == id }
         val bill = SavedBill(
-            old?.id ?: UUID.randomUUID().toString(), groupId, title, old?.date ?: LocalDate.now().toString(), payer, total, shares,
+            old?.id ?: UUID.randomUUID().toString(), groupId, title, date?.takeIf { it.isNotBlank() } ?: old?.date ?: LocalDate.now().toString(), payer, total, shares,
             false, detail, pending, old?.created?.takeIf { it > 0 } ?: System.currentTimeMillis(),
         )
         d.copy(bills = if (old != null) d.bills.map { if (it.id == old.id) bill else it } else d.bills + bill)
+    }
+
+    /**
+     * Cambia el nombre de una persona en todo el grupo (cuentas, pagos, préstamos) sin perder su historial.
+     * No hace nada si el nombre nuevo ya lo usa otra persona del grupo.
+     */
+    fun renamePerson(groupId: String, old: String, new: String) = update { d ->
+        val n = new.trim()
+        val g = d.groups.firstOrNull { it.id == groupId } ?: return@update d
+        val used = g.members + d.bills.filter { it.groupId == groupId }.flatMap { it.shares.keys + it.payer } +
+            d.payments.filter { it.groupId == groupId }.flatMap { listOf(it.from, it.to) }
+        if (n.isEmpty() || n == old || n in used) return@update d
+        fun r(s: String) = if (s == old) n else s
+        fun detail(b: BillDetail) = b.copy(
+            people = b.people.map(::r),
+            items = b.items.map { it.copy(people = it.people.map(::r), weights = it.weights.mapKeys { (k, _) -> r(k) }) },
+        )
+        val onlyHere = d.groups.none { it.id != groupId && old in it.members }
+        d.copy(
+            groups = d.groups.map { if (it.id == groupId) it.copy(members = it.members.map(::r)) else it },
+            bills = d.bills.map { b ->
+                if (b.groupId != groupId) b
+                else b.copy(payer = r(b.payer), shares = b.shares.mapKeys { (k, _) -> r(k) }, detail = b.detail?.let(::detail))
+            },
+            payments = d.payments.map { if (it.groupId == groupId) it.copy(from = r(it.from), to = r(it.to)) else it },
+            draft = d.draft?.let { if (it.groupId == groupId) it.copy(payer = r(it.payer), detail = detail(it.detail)) else it },
+            settings = if (d.settings.me == old && onlyHere) d.settings.copy(me = n) else d.settings,
+        )
+    }
+
+    fun setMe(name: String) = update { d -> d.copy(settings = d.settings.copy(me = name)) }
+
+    fun setLang(code: String) {
+        update { d -> d.copy(settings = d.settings.copy(lang = code)) }
+        Lang.use(code)
+    }
+
+    // ---------- Copia de seguridad ----------
+
+    /** Todo lo guardado (grupos, cuentas, pagos, medios de pago) como texto. La imagen del QR no va incluida. */
+    fun exportJson(): String = json.encodeToString(AppData.serializer(), _data.value.copy(draft = null))
+
+    fun parseBackup(text: String): AppData? = try {
+        json.decodeFromString(AppData.serializer(), text)
+    } catch (e: Exception) {
+        null
+    }
+
+    /**
+     * Reemplaza lo que hay en este teléfono por la copia. Lo de este teléfono se aparta en un archivo por si acaso.
+     * Los contadores de anuncios y escaneos, y el código QR, siguen siendo los de este teléfono.
+     */
+    fun importData(backup: AppData) {
+        try { file?.copyTo(File(dir, "divisor.antes-de-importar.json"), overwrite = true) } catch (e: Exception) { }
+        update { d ->
+            val s = d.settings
+            val next = backup.copy(
+                draft = null,
+                settings = backup.settings.copy(
+                    hasQr = s.hasQr, qrVersion = s.qrVersion,
+                    selectedPay = backup.settings.selectedPay.filter { it != QR_ID || s.hasQr },
+                    scanDay = s.scanDay, scansUsed = s.scansUsed, firstUse = s.firstUse,
+                    lastInterstitial = s.lastInterstitial, noAdsUntil = s.noAdsUntil, lang = s.lang,
+                ),
+            )
+            if (next.bills.any { it.settled } || next.payments.any { it.settled }) migrateSettled(next) else next
+        }
     }
 
     fun deleteBill(id: String) = update { d -> d.copy(bills = d.bills.filter { it.id != id }) }
