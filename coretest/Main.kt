@@ -106,11 +106,11 @@ fun main() {
     check(!AdPolicy.canShowInterstitial(t0 + 3 * dia, t0, 0, t0 + 3 * dia + h), "con 24 horas sin anuncios, no sale")
 
     // ---- Mensaje para cobrar ----
-    val msg = Reminder.text("Adri", 15000, "Sebas", "Amigos", listOf(Triple("Asado", "2026-10-20", 25000L)), 10000, listOf("Llave Bre-B: @sebas"), false, { "$" + it })
+    val msg = Reminder.text("Adri", 15000, "Sebas", "Amigos", listOf(LedgerEvent("Asado", "20 oct", -25000), LedgerEvent("Abonaste", "22 oct", 10000)), listOf("Llave Bre-B: @sebas"), false, { "$" + it })
     println(msg.prependIndent("   "))
-    check(msg.contains("Hola Adri") && msg.contains("\$15000 para Sebas") && msg.contains("Asado") && msg.contains("−\$10000") && msg.contains("@sebas"),
+    check(msg.contains("Hola Adri") && msg.contains("\$15000 para Sebas") && msg.contains("Asado (20 oct): \$25000") && msg.contains("−\$10000") && msg.contains("@sebas"),
         "el mensaje dice cuánto debe, a quién, el detalle, lo abonado y la llave")
-    check(!Reminder.text("Adri", 5, null, "G", emptyList(), 0, emptyList(), false, { "$" + it }).contains("Para pagar"), "sin llave guardada no la menciona")
+    check(!Reminder.text("Adri", 5, null, "G", emptyList(), emptyList(), false, { "$" + it }).contains("Para pagar"), "sin llave guardada no la menciona")
 
     // ---- Partes desiguales ----
     val botella = Item(1, "Botella", 90000, setOf("Sebas", "Adri"), mapOf("Sebas" to 2))
@@ -135,7 +135,7 @@ fun main() {
     // ---- Medios de pago ----
     check(PayFormat.line(PayFormat.ACCOUNT, "Bancolombia", "Ahorros", "123-456789-00", "Sebastián") == "Bancolombia · Cuenta de ahorros · 123-456789-00 · a nombre de Sebastián", "cuenta bancaria completa")
     check(PayFormat.line(PayFormat.NEQUI, "", "", "3001234567", "") == "Nequi: 3001234567", "Nequi")
-    val dos = Reminder.text("Adri", 5000, "Sebas", "G", emptyList(), 0, listOf("Nequi: 300", "Llave Bre-B: @s"), true, { "$" + it })
+    val dos = Reminder.text("Adri", 5000, "Sebas", "G", emptyList(), listOf("Nequi: 300", "Llave Bre-B: @s"), true, { "$" + it })
     println(dos.prependIndent("   "))
     check(dos.contains("• Nequi: 300") && dos.contains("• Llave Bre-B: @s") && dos.contains("Código QR adjunto"), "varios medios de pago y el QR en el mensaje")
 
@@ -163,4 +163,44 @@ fun main() {
     val pi = Splitter.split(SplitInput(listOf("A"), pf.items.mapIndexed { i, it -> Item(i.toLong(), it.name, it.price, setOf("A")) },
         TipMode.INCLUDED, tipIncluded = pf.tip!!, taxesAdded = pf.taxesAdded!!))
     check(pi.billTotal == 457469L, "la app llega exactamente al total de la factura: 457.469")
+
+    // ---- Productos cuyo nombre contiene letras de palabras clave (antes se perdían) ----
+    val nombres = listOf("PASTEL DE CHOCOLATE", "COCTEL DE CAMARON", "STELLA ARTOIS", "CHIVAS REGAL", "WAFFLE NUTELLA", "ATUN BONITO", "SERVICIO DE PAN",
+        "AGUA MANANTIAL", "BOWL BASE QUINOA", "CERVEZA CLUB COLOMBIA", "TOTAL BURGER", "AREPA CAMBIOLA", "TE HATSU", "HORA LOCA SHOT", "SALCHIPAPA TOTAL",
+        "PAPAS NATIVAS", "LIMONADA CEREZADA", "PICADA MESA 4", "COMBO CUENTA", "TACOS PASTOR", "MARTINI", "TARTA DE LIMON", "CAFE DOMICILIO", "INCA KOLA",
+        "ZINC WATER", "HOTEL BURGER", "ACEITE OLIVA", "ORDEN DE PAPAS", "CAJA DE DONAS")
+    val perdidos = nombres.filter { n -> ReceiptParser.parseRows(listOf("$n 12.000", "PIZZA 30.000", "TOTAL 42.000")).items.size != 2 }
+    check(perdidos.isEmpty(), "ningún producto se pierde ni corta la lectura (${nombres.size} nombres); perdidos: $perdidos")
+    val etiquetas = listOf("Fecha: 22/10/2026", "Factura No 12345", "Pedido 4821", "Orden 4821", "Calle 10 # 4321", "Mesa No 1200", "Tel 6044321", "IVA 19% 5.000", "EFECTIVO 100.000")
+    val colados = etiquetas.filter { ReceiptParser.parseRows(listOf(it)).items.isNotEmpty() }
+    check(colados.isEmpty(), "las etiquetas de la factura no se leen como productos; colados: $colados")
+
+    // ---- Descuento ----
+    val pd = ReceiptParser.parseRows(listOf("HAMBURGUESA 30.000", "PIZZA 40.000", "SUBTOTAL 70.000", "DESCUENTO 10% 7.000", "TOTAL 63.000"))
+    check(pd.discount == 7000L && pd.items.size == 2, "lee el descuento de 7.000")
+    val pd2 = ReceiptParser.parseRows(listOf("HAMBURGUESA 30.000", "PIZZA 40.000", "DESCUENTO 0", "TOTAL 70.000"))
+    check(pd2.discount == null, "descuento en cero: no se aplica")
+    check(pf.discount == null && pf.taxesAdded == 31015L && pf.tip == 38769L && pf.items.size == 17, "la factura real se sigue leyendo igual")
+
+    // ---- Mensaje de cobro: solo lo pendiente desde la última vez que estuvo al día ----
+    val historia = listOf(
+        LedgerEvent("Asado", "1 oct", -25000), LedgerEvent("Pagaste", "3 oct", 25000),   // quedó al día
+        LedgerEvent("Cumple de Santi", "20 oct", -40000), LedgerEvent("Abonaste", "22 oct", 15000), LedgerEvent("Préstamo de Sebas", "25 oct", -10000),
+    )
+    val pend = Reminder.pending(historia)
+    check(pend.map { it.label } == listOf("Cumple de Santi", "Abonaste", "Préstamo de Sebas"), "el cobro no repite cuentas viejas ya pagadas")
+    check(pend.sumOf { it.delta } == historia.sumOf { it.delta }, "y sus líneas suman exactamente lo que debe")
+    val favor = Reminder.pending(listOf(LedgerEvent("Pagaste de más", "1 oct", 5000), LedgerEvent("Pizza", "2 oct", -20000)))
+    check(favor.first().label == "Saldo a favor" && favor.sumOf { it.delta } == -15000L, "si tenía saldo a favor, se le descuenta")
+
+    // ---- Descuento repartido ----
+    val rd = Splitter.split(SplitInput(listOf("A", "B"), listOf(Item(1, "Hamburguesa", 30000, setOf("A")), Item(2, "Pizza", 40000, setOf("B"))),
+        TipMode.PERCENT, 10, discount = 7000, payer = "A"))
+    rd.shares.forEach { println("   ${it.name}: consumo ${it.consumed} − descuento ${it.discount} + propina ${it.tip} = ${it.total}") }
+    check(rd.billTotal == 69300L && rd.shares.sumOf { it.total } == 69300L, "70.000 − 7.000 de descuento + 10% de propina = 69.300")
+    check(rd.shares[0].discount == 3000L && rd.shares[1].discount == 4000L, "el descuento se reparte según el consumo: 3.000 y 4.000")
+
+    // ---- Redondeo: lo que sobra es solo lo de quienes no pagaron ----
+    val rr = Splitter.split(SplitInput(listOf("A", "B", "C"), listOf(Item(1, "X", 100000, setOf("A", "B", "C"))), TipMode.PERCENT, 10, roundTo = 1000, payer = "A"))
+    check(rr.roundingExtra == 666L, "110.000 entre 3 redondeando a 1.000: sobran 666, no 1.000")
 }

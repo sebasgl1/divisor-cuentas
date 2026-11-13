@@ -22,6 +22,7 @@ data class SplitInput(
     val roundTo: Long = 0,             // 0 = sin redondeo; 100 o 1000 = redondear hacia arriba
     val taxesAdded: Long = 0,          // impuestos cobrados aparte del precio de los productos
     val payer: String = "",            // quien pagó: absorbe los pesos sueltos para que los demás paguen parejo
+    val discount: Long = 0,            // descuento sobre toda la cuenta: se reparte según lo que consumió cada uno
 )
 
 data class PersonShare(
@@ -31,6 +32,7 @@ data class PersonShare(
     val taxes: Long,      // su parte de los impuestos cobrados aparte (si los hay)
     val total: Long,      // lo que debe pagar (con redondeo si aplica)
     val lines: List<Pair<String, Long>>, // detalle: producto -> su parte
+    val discount: Long = 0, // su parte del descuento (se resta)
 )
 
 data class SplitResult(
@@ -38,9 +40,11 @@ data class SplitResult(
     val subtotal: Long,
     val tip: Long,
     val taxes: Long,
-    val billTotal: Long,        // subtotal + impuestos aparte + propina
+    val billTotal: Long,        // subtotal − descuento + impuestos aparte + propina
     val collected: Long,        // suma de lo que paga cada uno (puede ser mayor por el redondeo)
     val unassigned: List<Item>, // productos que nadie marcó
+    val discount: Long = 0,
+    val roundingExtra: Long = 0, // lo que pagan de más los que NO pagaron la cuenta, por el redondeo
 )
 
 object Splitter {
@@ -74,35 +78,41 @@ object Splitter {
         }
 
         val subtotal = input.items.sumOf { it.price }
+        val discount = input.discount.coerceIn(0, subtotal)
         val tip = when (input.tipMode) {
             TipMode.INCLUDED -> input.tipIncluded
-            TipMode.PERCENT -> Math.round(subtotal * input.tipPercent / 100.0)
+            TipMode.PERCENT -> Math.round((subtotal - discount) * input.tipPercent / 100.0)
         }
         val taxes = input.taxesAdded
-        // Propina e impuestos se reparten según lo que consumió cada uno, sobre el total de la cuenta:
+        // Propina, impuestos y descuento se reparten según lo que consumió cada uno, sobre el total de la cuenta:
         // si faltan productos por asignar, su parte de la propina también queda pendiente.
         fun shareOf(amount: Long, c: Double) = if (subtotal <= 0) 0.0 else amount * c / subtotal
         fun assignedPart(amount: Long) =
             if (assigned == subtotal) amount else if (subtotal <= 0) 0L else Math.round(amount.toDouble() * assigned / subtotal)
         val tipAssigned = assignedPart(tip)
         val taxAssigned = assignedPart(taxes)
+        val discAssigned = assignedPart(discount)
 
         val exactC = people.map { exactConsumed.getValue(it) }
         val exactTax = exactC.map { shareOf(taxes, it) }
-        val exactTotal = exactC.indices.map { exactC[it] + shareOf(tip, exactC[it]) + exactTax[it] }
+        val exactDisc = exactC.map { shareOf(discount, it) }
+        val exactTotal = exactC.indices.map { exactC[it] + shareOf(tip, exactC[it]) + exactTax[it] - exactDisc[it] }
 
         val consumedParts = apportion(assigned, exactC, people, input.payer)
         val taxParts = apportion(taxAssigned, exactTax, people, input.payer)
+        val discParts = apportion(discAssigned, exactDisc, people, input.payer)
         val totalParts =
-            if (tip == 0L) consumedParts.indices.map { consumedParts[it] + taxParts[it] }
-            else apportion(assigned + tipAssigned + taxAssigned, exactTotal, people, input.payer)
+            if (tip == 0L) consumedParts.indices.map { consumedParts[it] + taxParts[it] - discParts[it] }
+            else apportion(assigned + tipAssigned + taxAssigned - discAssigned, exactTotal, people, input.payer)
 
         val shares = people.mapIndexed { i, p ->
             val raw = totalParts[i]
-            PersonShare(p, consumedParts[i], raw - consumedParts[i] - taxParts[i], taxParts[i], roundUp(raw, input.roundTo), lines.getValue(p))
+            PersonShare(p, consumedParts[i], raw - consumedParts[i] - taxParts[i] + discParts[i], taxParts[i], roundUp(raw, input.roundTo), lines.getValue(p), discParts[i])
         }
-        val billTotal = subtotal + taxes + tip
-        return SplitResult(shares, subtotal, tip, taxes, billTotal, shares.sumOf { it.total }, unassigned)
+        val billTotal = subtotal - discount + taxes + tip
+        // Quien pagó no "recoge" su propio redondeo: lo que sobra es solo lo que redondean los demás.
+        val extra = shares.indices.filter { people[it] != input.payer }.sumOf { shares[it].total - totalParts[it] }
+        return SplitResult(shares, subtotal, tip, taxes, billTotal, shares.sumOf { it.total }, unassigned, discount, extra)
     }
 
     /**

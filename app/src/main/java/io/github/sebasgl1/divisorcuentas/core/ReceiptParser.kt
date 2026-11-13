@@ -13,6 +13,7 @@ data class ParsedReceipt(
     val tip: Long?,         // propina que ya trae la cuenta, si aparece
     val total: Long?,       // total impreso, para comparar con la suma de productos
     val taxesAdded: Long?,  // impuestos cobrados APARTE del precio de los productos (si no, null)
+    val discount: Long? = null, // descuento sobre toda la cuenta, si aparece
 )
 
 /**
@@ -27,15 +28,30 @@ object ReceiptParser {
     // Algunas cuentas numeran las filas: "2  1 MANGO BICHE" = fila 2, cantidad 1.
     private val rowAndQty = Regex("""^(\d{1,3})\s+(\d{1,2})\s+(?=[A-Za-zÁÉÍÓÚÑáéíóúñ])""")
 
-    private val tipWords = listOf("propina", "servicio voluntario", "valor servicio", "servicio")
-    private val totalWords = listOf("total a pagar", "total")
-    private val taxWords = listOf("impoconsumo", "iva", "impuesto", "inc ")
-    private val skipWords = listOf(
-        "subtotal", "sub total", "base", "nit", "factura",
-        "fecha", "hora", "mesa", "mesero", "cajero", "efectivo", "cambio", "tarjeta", "datafono",
-        "descuento", "resolución", "resolucion", "cufe", "tel", "dirección", "direccion", "gracias",
-        "consecutivo", "pedido", "cuenta", "vuelto", "redondeo", "nequi", "transferencia",
+    // Todas las palabras clave se comparan como PALABRAS COMPLETAS: "tel" no debe coincidir con "Pastel"
+    // ni "iva" con "Chivas".
+    private val taxWords = setOf("impoconsumo", "iva", "impuesto", "impuestos", "inc", "ico", "ipoconsumo")
+    private val discountWords = setOf("descuento", "descuentos", "dcto", "dto", "dscto")
+    // Palabras que pueden acompañar a "servicio" cuando es la propina ("Servicio voluntario 10%").
+    private val tipCompanions = setOf("valor", "voluntario", "voluntaria", "sugerido", "sugerida", "incluido", "incluida", "de", "del", "opcional")
+    // Palabras que pueden acompañar a "total" cuando es el total de la cuenta y no un producto ("Total Burger").
+    private val totalCompanions = setOf(
+        "a", "pagar", "con", "servicio", "propina", "items", "item", "general", "cuenta", "factura", "neto", "final",
+        "impuesto", "impuestos", "iva", "inc", "incluido", "venta", "de", "la", "del", "cop", "pesos", "mas", "más", "y",
     )
+    // Etiquetas de encabezado o de pago: solo cuentan si la fila EMPIEZA con ellas ("Fecha: …", "Pedido 4821"),
+    // así "Picada mesa 4" sigue siendo un producto.
+    private val labelWords = setOf(
+        "nit", "factura", "fecha", "mesero", "mesera", "cajero", "cajera", "efectivo", "tarjeta", "datafono", "datáfono",
+        "resolución", "resolucion", "cufe", "tel", "telefono", "teléfono", "dirección", "direccion", "calle", "carrera", "cra",
+        "cll", "avenida", "gracias", "consecutivo", "vuelto", "redondeo", "nequi", "transferencia", "recibido", "vendedor",
+    )
+    // Estas también pueden ser parte de un producto ("Orden de papas", "Caja de donas"): solo son etiqueta
+    // cuando van casi solas ("Orden 4821", "Mesa No 12").
+    private val shortLabelWords = setOf("hora", "mesa", "caja", "cambio", "pedido", "orden", "turno", "cuenta", "base", "cliente", "numero", "número", "no", "pago", "saldo")
+
+    private fun words(lower: String): List<String> =
+        lower.split(Regex("[^a-záéíóúñü]+")).filter { it.isNotEmpty() }
 
     fun parse(lines: List<TextLine>): ParsedReceipt = parseRows(groupRows(lines))
 
@@ -61,24 +77,31 @@ object ReceiptParser {
         val taxValues = mutableListOf<Long>()
         var itemsDone = false // después del subtotal/total ya no hay productos (abajo vienen impuestos, pagos, etc.)
 
+        var discount = 0L
+
         for (raw in rows) {
             val row = raw.replace(Regex("\\s+"), " ").trim()
             val m = priceAtEnd.find(row) ?: continue
             val price = toPesos(m.groupValues[1]) ?: continue
             var name = row.substring(0, m.range.first).trim().trimEnd('$', ':', '.', '-').trim()
-            val lower = name.lowercase()
-            val isSubtotal = lower.startsWith("subtotal") || lower.startsWith("sub total")
-            val isTotal = !isSubtotal && totalWords.any { lower.startsWith(it) }
+            val w = words(name.lowercase())
+            val first = w.firstOrNull() ?: ""
+            val isSubtotal = first == "subtotal" || (first == "sub" && w.getOrNull(1) == "total")
+            val isTotal = first == "total" && w.drop(1).all { it in totalCompanions }
+            val isTip = "propina" in w || ("servicio" in w && w.all { it == "servicio" || it in tipCompanions })
+            val isTax = w.any { it in taxWords } && w.size <= 4
 
             when {
                 // "Subtotal con impuesto": sirve para saber cuánto fue el impuesto.
-                isSubtotal && taxWords.any { "$lower ".contains(it) } -> { subtotalWithTax = price; itemsDone = true; continue }
+                isSubtotal && w.any { it in taxWords } -> { subtotalWithTax = price; itemsDone = true; continue }
                 isSubtotal -> { subtotal = price; itemsDone = true; continue }
                 // "Total items 18", "Total con servicio", "Total a pagar": el total es el último que aparezca con valor de plata.
                 isTotal -> { if (price >= 500) total = price; itemsDone = true; continue }
-                tipWords.any { lower.contains(it) } -> { tip = price; itemsDone = true; continue }
-                taxWords.any { "$lower ".contains(it) } -> { taxValues += price; itemsDone = true; continue }
-                skipWords.any { lower.contains(it) } -> continue
+                isTip -> { tip = price; continue }
+                isTax -> { taxValues += price; continue }
+                first in discountWords -> { discount += price; continue }
+                first in labelWords -> continue
+                first in shortLabelWords && w.size <= 2 -> continue
             }
             if (itemsDone) continue
             if (name.count { it.isLetter() } < 2) continue
@@ -106,9 +129,24 @@ object ReceiptParser {
             addAll(taxValues)
             if (taxValues.size > 1) add(taxValues.sum())
         }.filter { it > 0 }.distinct()
-        val added = total?.let { tot -> if (close(sum + t, tot)) null else candidates.firstOrNull { close(sum + t + it, tot) } }
-            ?: subtotalWithTax?.let { swt -> candidates.firstOrNull { close(sum + it, swt) && !close(sum, swt) } }
-        return ParsedReceipt(items, tip, total, added)
+        // El descuento solo se aplica si con él la cuenta cuadra mejor (a veces ya viene restado en cada precio).
+        fun fit(disc: Long): Pair<Boolean, Long?> {
+            val base = sum - disc + t
+            val tot = total
+            if (tot != null) {
+                if (close(base, tot)) return true to null
+                candidates.firstOrNull { close(base + it, tot) }?.let { return true to it }
+                return false to null
+            }
+            val swt = subtotalWithTax ?: return false to null
+            val tax = candidates.firstOrNull { close(sum - disc + it, swt) && !close(sum - disc, swt) }
+            return (tax != null) to tax
+        }
+        val plain = fit(0)
+        val withDisc = if (discount > 0) fit(discount) else (false to null)
+        val useDiscount = discount > 0 && discount < sum && (withDisc.first || (!plain.first && total == null))
+        val added = if (useDiscount) withDisc.second else plain.second
+        return ParsedReceipt(items, tip, total, added, if (useDiscount) discount else null)
     }
 
     private fun close(a: Long, b: Long) = kotlin.math.abs(a - b) <= maxOf(100L, b / 100)
