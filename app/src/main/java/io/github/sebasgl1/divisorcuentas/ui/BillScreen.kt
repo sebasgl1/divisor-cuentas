@@ -56,12 +56,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.sebasgl1.divisorcuentas.ads.Ads
 import io.github.sebasgl1.divisorcuentas.core.Item
+import io.github.sebasgl1.divisorcuentas.core.Names
 import io.github.sebasgl1.divisorcuentas.core.ParsedReceipt
 import io.github.sebasgl1.divisorcuentas.core.SplitInput
 import io.github.sebasgl1.divisorcuentas.core.SplitResult
@@ -287,7 +290,8 @@ fun BillScreen(draft: Draft, data: AppData, onBack: () -> Unit, onSaved: (String
     fun doSave(groupId: String) {
         save(draft, groupId, result)
         onSaved(groupId)
-        (context as? android.app.Activity)?.let { Ads.afterFinish(it) }
+        // Anuncio grande si toca; si no salió, puede que sea buen momento para pedir la calificación.
+        (context as? android.app.Activity)?.let { if (!Ads.afterFinish(it)) Review.maybeAsk(it) }
     }
     // Si falta el nombre o el grupo, se preguntan antes de guardar.
     fun startSave() {
@@ -295,10 +299,12 @@ fun BillScreen(draft: Draft, data: AppData, onBack: () -> Unit, onSaved: (String
         if (gid == null || draft.title.isBlank()) saveDialog = true else doSave(gid)
     }
 
+    // Arriba se desplaza la cuenta; abajo queda fija una barra con el total y los botones Compartir y Guardar.
+    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
     Column(
         Modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
+            .weight(1f)
+            .fillMaxWidth()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -308,7 +314,7 @@ fun BillScreen(draft: Draft, data: AppData, onBack: () -> Unit, onSaved: (String
             value = draft.title, onValueChange = { draft.title = it },
             label = { Text(tr("Nombre de la cuenta: Cumple de Santi…", "Bill name: Santi birthday…")) }, singleLine = true, modifier = Modifier.fillMaxWidth(),
         )
-        Row(Modifier.fillMaxWidth().clickable { pickDate = true }, verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().clickable(onClickLabel = tr("Cambiar la fecha", "Change the date")) { pickDate = true }, verticalAlignment = Alignment.CenterVertically) {
             Text(tr("Fecha: ", "Date: ") + showDate(draft.date, withYear = true), fontSize = 14.sp, modifier = Modifier.weight(1f))
             Text(tr("Cambiar", "Change"), color = MaterialTheme.colorScheme.primary, fontSize = 14.sp)
         }
@@ -325,10 +331,13 @@ fun BillScreen(draft: Draft, data: AppData, onBack: () -> Unit, onSaved: (String
         Label(tr("Quiénes están", "Who is here"))
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             draft.people.forEach { p ->
+                val removable = draft.people.size > 1
                 FilterChip(
                     selected = true,
-                    onClick = { if (draft.people.size > 1) removeName = p },
-                    label = { Text(if (draft.people.size > 1) "$p  ×" else p) },
+                    onClick = { if (removable) removeName = p },
+                    label = { Text(if (removable) "$p  ×" else p) },
+                    // TalkBack: "Quitar a Ana" en vez de leer la ×.
+                    modifier = Modifier.semantics { contentDescription = if (removable) tr("Quitar a $p", "Remove $p") else p },
                 )
             }
             OutlinedButton(onClick = { addPerson = true }) { Text(tr("+ Persona", "+ Person")) }
@@ -351,7 +360,7 @@ fun BillScreen(draft: Draft, data: AppData, onBack: () -> Unit, onSaved: (String
         draft.items.forEach { item ->
             Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                 Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(Modifier.fillMaxWidth().clickable { editItem = item }, verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.fillMaxWidth().clickable(onClickLabel = tr("Editar producto", "Edit product")) { editItem = item }, verticalAlignment = Alignment.CenterVertically) {
                         Text(item.name, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
                         Text(pesos(item.price), fontWeight = FontWeight.SemiBold)
                     }
@@ -467,7 +476,11 @@ fun BillScreen(draft: Draft, data: AppData, onBack: () -> Unit, onSaved: (String
         }
 
         Label(tr("Cobrar con", "Collect with"))
-        PayChips(data)
+        if (sendsMyPayment(data, null, listOf(draft.payer))) PayChips(data)
+        else Text(
+            tr("Pagó ${draft.payer}: tus medios de pago no van en el mensaje.", "${draft.payer} paid: your payment methods are not included in the message."),
+            fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
 
         Label(tr("Mensaje", "Message"))
         FilterChip(
@@ -476,21 +489,6 @@ fun BillScreen(draft: Draft, data: AppData, onBack: () -> Unit, onSaved: (String
         )
         ShareViaChips(data)
 
-        Button(
-            onClick = { share(context, draft, result, data); Ads.queueAfterShare() },
-            enabled = draft.items.isNotEmpty() && result.unassigned.isEmpty(),
-            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-        ) {
-            Text(
-                if (data.settings.shareVia == SHARE_WHATSAPP) tr("Compartir por WhatsApp", "Share on WhatsApp") else tr("Compartir", "Share"),
-                fontWeight = FontWeight.Bold,
-            )
-        }
-        OutlinedButton(
-            onClick = { startSave() },
-            enabled = draft.items.isNotEmpty(),
-            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-        ) { Text(if (draft.editingId != null) tr("Guardar cambios", "Save changes") else tr("Guardar cuenta", "Save bill")) }
         if (draft.items.isNotEmpty() && result.unassigned.isNotEmpty()) {
             Text(
                 tr("Puedes guardarla así y terminarla después: queda como \"sin terminar\" en el grupo y no suma a los saldos hasta completarla.", "You can save it like this and finish later: it stays as \"unfinished\" in the group and does not count in the balances until completed."),
@@ -504,6 +502,43 @@ fun BillScreen(draft: Draft, data: AppData, onBack: () -> Unit, onSaved: (String
         }
 
         Spacer(Modifier.height(8.dp))
+    }
+
+    // Barra fija: total de la cuenta y los dos botones principales, siempre a mano.
+    if (draft.items.isNotEmpty()) {
+        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
+        Column(
+            Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface).padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(tr("Total de la cuenta", "Bill total"), fontSize = 14.sp, modifier = Modifier.weight(1f))
+                Text(pesos(result.billTotal), fontWeight = FontWeight.Bold, fontSize = 18.sp)
+            }
+            if (result.unassigned.isNotEmpty()) {
+                Text(
+                    tr("Falta asignar ${result.unassigned.size} producto(s) para compartir.", "${result.unassigned.size} product(s) still to assign before sharing."),
+                    fontSize = 12.sp, color = MaterialTheme.colorScheme.error,
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(
+                    onClick = { startSave() },
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                ) { Text(if (draft.editingId != null) tr("Guardar cambios", "Save changes") else tr("Guardar", "Save")) }
+                Button(
+                    onClick = { share(context, draft, result, data); Ads.queueAfterShare() },
+                    enabled = result.unassigned.isEmpty(),
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                ) {
+                    Text(
+                        if (data.settings.shareVia == SHARE_WHATSAPP) tr("WhatsApp", "WhatsApp") else tr("Compartir", "Share"),
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+            }
+        }
+    }
     }
 
     if (showPhoto) draft.photo?.let { PhotoViewer(it, draft.photoVersion, onClose = { showPhoto = false }) }
@@ -544,8 +579,14 @@ fun BillScreen(draft: Draft, data: AppData, onBack: () -> Unit, onSaved: (String
         )
     }
     if (pickDate) {
+        // Solo hasta hoy: una cuenta no puede ser del futuro.
+        val today = LocalDate.now().atStartOfDay(java.time.ZoneOffset.UTC).toInstant().toEpochMilli()
         val state = rememberDatePickerState(
             initialSelectedDateMillis = runCatching { LocalDate.parse(draft.date).atStartOfDay(java.time.ZoneOffset.UTC).toInstant().toEpochMilli() }.getOrNull(),
+            selectableDates = object : androidx.compose.material3.SelectableDates {
+                override fun isSelectableDate(utcTimeMillis: Long) = utcTimeMillis <= today
+                override fun isSelectableYear(year: Int) = year <= LocalDate.now().year
+            },
         )
         DatePickerDialog(
             onDismissRequest = { pickDate = false },
@@ -591,7 +632,7 @@ fun BillScreen(draft: Draft, data: AppData, onBack: () -> Unit, onSaved: (String
         }
     } }
     if (addPerson) TextDialog(tr("Nueva persona", "New person"), tr("Nombre", "Name"), onDismiss = { addPerson = false }) { name ->
-        if (name !in draft.people) draft.people += name
+        if (!Names.taken(name, draft.people)) draft.people += name
         if (draft.payer.isEmpty()) draft.payer = name
         addPerson = false
     }
@@ -642,6 +683,8 @@ private fun save(draft: Draft, groupId: String, result: SplitResult) {
 
 private fun share(context: android.content.Context, draft: Draft, r: SplitResult, data: AppData) {
     val day = showDate(draft.date)
+    // Tus medios de pago solo van si pagaste tú (o si no elegiste "Yo soy X").
+    val mine = sendsMyPayment(data, null, listOf(draft.payer))
     val text = buildString {
         appendLine("🧾 ${draft.title.ifBlank { tr("Cuenta", "Bill") }} ($day)")
         append("Total: ${pesos(r.billTotal)}")
@@ -661,11 +704,11 @@ private fun share(context: android.content.Context, draft: Draft, r: SplitResult
         appendLine()
         append(tr("Pagó ${draft.payer}.", "Paid by ${draft.payer}."))
         appendLine()
-        append(io.github.sebasgl1.divisorcuentas.core.Reminder.paymentBlock(data.payLines(), data.sendQr(), Lang.en))
+        if (mine) append(io.github.sebasgl1.divisorcuentas.core.Reminder.paymentBlock(data.payLines(), data.sendQr(), Lang.en))
         appendLine()
         append(tr("Hecho con Divisor de Cuentas", "Made with Divisor de Cuentas"))
     }
-    sendMessage(context, text, tr("Compartir cuenta", "Share bill"), data.sendQr())
+    sendMessage(context, text, tr("Compartir cuenta", "Share bill"), mine && data.sendQr())
 }
 
 @Composable

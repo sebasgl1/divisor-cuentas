@@ -5,6 +5,7 @@ import io.github.sebasgl1.divisorcuentas.core.Ledger
 import io.github.sebasgl1.divisorcuentas.core.LedgerBill
 import io.github.sebasgl1.divisorcuentas.core.LedgerPayment
 import io.github.sebasgl1.divisorcuentas.core.PayFormat
+import io.github.sebasgl1.divisorcuentas.core.Names
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.serialization.Serializable
@@ -118,6 +119,7 @@ data class Settings(
     val lang: String = "",          // "es", "en" o "" (idioma del teléfono)
     val shareVia: String = SHARE_WHATSAPP, // mandar mensajes directo por WhatsApp o elegir la app cada vez
     val shareDetail: Boolean = false, // al compartir la cuenta, incluir lo que pidió cada uno
+    val reviewAskedAt: Long = 0,    // última vez que se pidió calificar la app en Play (ms)
 )
 
 const val SHARE_WHATSAPP = "whatsapp"
@@ -317,7 +319,8 @@ object Store {
         val g = d.groups.firstOrNull { it.id == groupId } ?: return@update d
         val used = g.members + d.bills.filter { it.groupId == groupId }.flatMap { it.shares.keys + it.payer } +
             d.payments.filter { it.groupId == groupId }.flatMap { listOf(it.from, it.to) }
-        if (n.isEmpty() || n == old || n in used) return@update d
+        // Corregir mayúsculas o tildes del mismo nombre ("ana" → "Ana") sí se permite.
+        if (n.isEmpty() || n == old || n in used || Names.taken(n, used.filter { !Names.same(it, old) })) return@update d
         fun r(s: String) = if (s == old) n else s
         fun detail(b: BillDetail) = b.copy(
             people = b.people.map(::r),
@@ -335,6 +338,8 @@ object Store {
             settings = if (d.settings.me == old && onlyHere) d.settings.copy(me = n) else d.settings,
         )
     }
+
+    fun markReviewAsked() = update { d -> d.copy(settings = d.settings.copy(reviewAskedAt = System.currentTimeMillis())) }
 
     fun setShareVia(via: String) = update { d -> d.copy(settings = d.settings.copy(shareVia = via)) }
 
@@ -373,7 +378,7 @@ object Store {
                     hasQr = s.hasQr, qrVersion = s.qrVersion,
                     selectedPay = backup.settings.selectedPay.filter { it != QR_ID || s.hasQr },
                     scanDay = s.scanDay, scansUsed = s.scansUsed, firstUse = s.firstUse,
-                    lastInterstitial = s.lastInterstitial, noAdsUntil = s.noAdsUntil, lang = s.lang,
+                    lastInterstitial = s.lastInterstitial, noAdsUntil = s.noAdsUntil, lang = s.lang, reviewAskedAt = s.reviewAskedAt,
                 ),
             )
             if (next.bills.any { it.settled } || next.payments.any { it.settled }) migrateSettled(next) else next

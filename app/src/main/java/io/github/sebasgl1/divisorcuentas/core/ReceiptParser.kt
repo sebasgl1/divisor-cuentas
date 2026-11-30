@@ -27,6 +27,10 @@ object ReceiptParser {
     private val qtyAtStart = Regex("""^(\d{1,2})\s*(?:[xX*]\s*)?(?=[A-Za-zÁÉÍÓÚÑáéíóúñ])""")
     // Algunas cuentas numeran las filas: "2  1 MANGO BICHE" = fila 2, cantidad 1.
     private val rowAndQty = Regex("""^(\d{1,3})\s+(\d{1,2})\s+(?=[A-Za-zÁÉÍÓÚÑáéíóúñ])""")
+    // Cantidad y precio unitario en la línea de abajo del producto: "CERVEZA CLUB" y luego "2 x 5.000   10.000".
+    private val qtyTimesUnit = Regex("""^(\d{1,3})\s*[xX*]\s*\$?\s*[\d.,]+$""")
+    // Cantidad al final del nombre: "Cerveza x2", "Cerveza X 2".
+    private val qtyAtEnd = Regex("""\s+[xX]\s?(\d{1,2})$""")
 
     // Todas las palabras clave se comparan como PALABRAS COMPLETAS: "tel" no debe coincidir con "Pastel"
     // ni "iva" con "Chivas".
@@ -79,11 +83,27 @@ object ReceiptParser {
 
         var discount = 0L
 
+        var nameAbove: String? = null // fila con nombre pero sin precio: puede que la cantidad y el precio vengan abajo
+
         for (raw in rows) {
             val row = raw.replace(Regex("\\s+"), " ").trim()
-            val m = priceAtEnd.find(row) ?: continue
-            val price = toPesos(m.groupValues[1]) ?: continue
+            val m = priceAtEnd.find(row)
+            val price = m?.let { toPesos(it.groupValues[1]) }
+            if (m == null || price == null) {
+                nameAbove = row.takeIf { !itemsDone && it.count { c -> c.isLetter() } >= 2 && (words(it.lowercase()).firstOrNull() ?: "") !in labelWords }
+                continue
+            }
             var name = row.substring(0, m.range.first).trim().trimEnd('$', ':', '.', '-').trim()
+            val above = nameAbove
+            nameAbove = null
+            // "2 x 5.000   10.000" debajo de "CERVEZA CLUB": es el mismo producto.
+            if (above != null && !itemsDone && price >= 500) {
+                val q = qtyTimesUnit.find(name)
+                if (q != null) {
+                    items += ParsedItem(cleanName(above), q.groupValues[1].toInt().coerceAtLeast(1), price)
+                    continue
+                }
+            }
             val w = words(name.lowercase())
             val first = w.firstOrNull() ?: ""
             val isSubtotal = first == "subtotal" || (first == "sub" && w.getOrNull(1) == "total")
@@ -116,6 +136,10 @@ object ReceiptParser {
             } else qtyAtStart.find(name)?.let { q ->
                 qty = q.groupValues[1].toInt().coerceAtLeast(1)
                 name = name.substring(q.range.last + 1).trim()
+            }
+            if (qty == 1) qtyAtEnd.find(name)?.let { q ->
+                qty = q.groupValues[1].toInt().coerceAtLeast(1)
+                name = name.substring(0, q.range.first).trim()
             }
             items += ParsedItem(cleanName(name), qty, price)
         }

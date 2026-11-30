@@ -132,11 +132,11 @@ object Ads {
         })
     }
 
-    /** Después de guardar: lo muestra ya, si toca. */
-    fun afterFinish(activity: Activity) {
+    /** Después de guardar: lo muestra ya, si toca. Devuelve si salió el anuncio. */
+    fun afterFinish(activity: Activity): Boolean {
         val s = Store.data.value.settings
-        if (!AdPolicy.canShowInterstitial(System.currentTimeMillis(), s.firstUse, s.lastInterstitial, s.noAdsUntil)) return
-        val ad = interstitial ?: run { if (ready) loadInterstitial(activity.applicationContext); return }
+        if (!AdPolicy.canShowInterstitial(System.currentTimeMillis(), s.firstUse, s.lastInterstitial, s.noAdsUntil)) return false
+        val ad = interstitial ?: run { if (ready) loadInterstitial(activity.applicationContext); return false }
         interstitial = null
         ad.fullScreenContentCallback = object : FullScreenContentCallback() {
             override fun onAdDismissedFullScreenContent() { loadInterstitial(activity.applicationContext) }
@@ -144,6 +144,7 @@ object Ads {
         }
         Store.markInterstitialShown()
         ad.show(activity)
+        return true
     }
 
     /**

@@ -4,6 +4,8 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.isImeVisible
+import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -28,7 +30,8 @@ fun AdBanner() {
     if (typing || !Ads.ready || AdPolicy.adsPaused(System.currentTimeMillis(), data.settings.noAdsUntil)) return
     val width = LocalConfiguration.current.screenWidthDp
     AndroidView(
-        modifier = Modifier.fillMaxWidth(),
+        // Un poco de aire entre el banner y los botones de arriba, para evitar toques por error.
+        modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
         factory = { context ->
             AdView(context).apply {
                 setAdSize(AdSize.getCurrentOrientationAnchoredAdaptiveBannerAdSize(context, width))

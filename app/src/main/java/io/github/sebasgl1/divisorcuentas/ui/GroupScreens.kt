@@ -40,9 +40,11 @@ import androidx.compose.ui.text.input.KeyboardType
 import io.github.sebasgl1.divisorcuentas.ads.Ads
 import io.github.sebasgl1.divisorcuentas.core.AdPolicy
 import io.github.sebasgl1.divisorcuentas.core.Ledger
+import io.github.sebasgl1.divisorcuentas.core.Names
 import io.github.sebasgl1.divisorcuentas.core.LedgerEvent
 import io.github.sebasgl1.divisorcuentas.core.Reminder
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import io.github.sebasgl1.divisorcuentas.data.AppData
 import io.github.sebasgl1.divisorcuentas.data.Payment
 import io.github.sebasgl1.divisorcuentas.data.SavedBill
@@ -58,6 +60,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 
 const val PRIVACY_URL = "https://sebasgl1.github.io/divisor-cuentas/privacidad.html"
+const val CONTACT_EMAIL = "cuadra.apps@gmail.com"
+private const val HISTORY_PAGE = 30
 
 @Composable
 fun HomeScreen(data: AppData, onNewBill: (Group?) -> Unit, onOpenGroup: (String) -> Unit) {
@@ -135,7 +139,7 @@ fun HomeScreen(data: AppData, onNewBill: (Group?) -> Unit, onOpenGroup: (String)
             val pending = groupBalances.values.filter { it > 0 }.sum()
             val myBalance = if (me.isNotBlank()) groupBalances[me] else null
             Card(
-                modifier = Modifier.fillMaxWidth().clickable { onOpenGroup(g.id) },
+                modifier = Modifier.fillMaxWidth().clickable(onClickLabel = tr("Abrir el grupo", "Open the group")) { onOpenGroup(g.id) },
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
             ) {
                 Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -239,6 +243,14 @@ fun HomeScreen(data: AppData, onNewBill: (Group?) -> Unit, onOpenGroup: (String)
                 context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(PRIVACY_URL)))
             } catch (e: Exception) { }
         }) { Text(tr("Política de privacidad", "Privacy policy")) }
+        // Contacto: abre el correo con el asunto y la versión ya escritos (ayuda a responder).
+        TextButton(onClick = {
+            val version = try { context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "" } catch (e: Exception) { "" }
+            val mail = android.content.Intent(android.content.Intent.ACTION_SENDTO, android.net.Uri.parse("mailto:$CONTACT_EMAIL"))
+                .putExtra(android.content.Intent.EXTRA_SUBJECT, "Divisor de Cuentas $version")
+                .putExtra(android.content.Intent.EXTRA_TEXT, "\n\n—\nDivisor de Cuentas $version · Android ${android.os.Build.VERSION.RELEASE}")
+            try { context.startActivity(mail) } catch (e: Exception) { }
+        }) { Text(tr("Escríbenos: $CONTACT_EMAIL", "Write to us: $CONTACT_EMAIL")) }
     }
 
     if (pickMe) AlertDialog(
@@ -300,6 +312,7 @@ fun GroupScreen(data: AppData, groupId: String, onBack: () -> Unit, onNewBill: (
     var pendingMembers by remember { mutableStateOf<Pair<String, List<String>>?>(null) }
     var person by remember { mutableStateOf<String?>(null) }      // historial de una sola persona
     var renaming by remember { mutableStateOf<String?>(null) }    // persona a la que se le cambia el nombre
+    var shown by remember(groupId) { mutableStateOf(HISTORY_PAGE) }
     var askSame by remember { mutableStateOf<Triple<String, List<String>, Pair<String, String>>?>(null) } // ¿es la misma persona con otro nombre?
     val context = LocalContext.current
     if (group == null) { onBackSafe(onBack); return }
@@ -350,7 +363,7 @@ fun GroupScreen(data: AppData, groupId: String, onBack: () -> Unit, onNewBill: (
                 balances.forEach { (p, v) ->
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         // Tocar el nombre muestra solo los movimientos de esa persona.
-                        Column(Modifier.weight(1f).clickable { person = if (person == p) null else p }) {
+                        Column(Modifier.weight(1f).clickable(onClickLabel = if (person == p) tr("Ver todo el historial", "See all history") else tr("Ver solo su historial", "See only their history")) { person = if (person == p) null else p }) {
                             Text(p, fontWeight = FontWeight.SemiBold, color = if (person == p) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
                             Text(
                                 when {
@@ -389,9 +402,10 @@ fun GroupScreen(data: AppData, groupId: String, onBack: () -> Unit, onNewBill: (
             Text(tr("Toca un nombre en los saldos para ver solo su historial o cambiarle el nombre.", "Tap a name in the balances to see only their history or rename them."), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         if (history.isEmpty()) Text(tr("Aún no hay movimientos.", "No entries yet."), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 14.sp)
-        history.forEach { h ->
+        // Historial largo: se muestran los 30 más recientes y el resto con "Ver más" (la pantalla no carga todo de una).
+        history.take(shown).forEach { h ->
             when (h) {
-                is SavedBill -> Row(Modifier.fillMaxWidth().clickable { onEditBill(h) }.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                is SavedBill -> Row(Modifier.fillMaxWidth().clickable(onClickLabel = tr("Abrir la cuenta", "Open the bill")) { onEditBill(h) }.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text(h.title, fontWeight = FontWeight.SemiBold)
                         val mine = person?.let { p -> h.shares[p]?.takeIf { it > 0 }?.let { tr(" · parte de $p ${pesos(it)}", " · share of $p ${pesos(it)}") } } ?: ""
@@ -399,12 +413,12 @@ fun GroupScreen(data: AppData, groupId: String, onBack: () -> Unit, onNewBill: (
                         if (h.pending) Text(tr("Sin terminar: aún no cuenta en los saldos. Toca para completarla.", "Unfinished: not counted in the balances yet. Tap to complete it."), fontSize = 12.sp, color = MaterialTheme.colorScheme.error)
                     }
                     Text(pesos(h.total), fontWeight = FontWeight.SemiBold)
-                    Text("  ›", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("  ›", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.clearAndSetSemantics { })
                 }
                 is Payment -> {
                     val loan = h.kind == Payment.KIND_LOAN
                     val color = if (loan) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
-                    Row(Modifier.fillMaxWidth().clickable { editMove = h }.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.fillMaxWidth().clickable(onClickLabel = tr("Editar", "Edit")) { editMove = h }.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text(if (loan) tr("${h.from} le prestó a ${h.to}", "${h.from} lent to ${h.to}") else tr("${h.from} le pagó a ${h.to}", "${h.from} paid ${h.to}"), fontWeight = FontWeight.SemiBold, color = color)
                             val tag = when (h.kind) {
@@ -418,9 +432,14 @@ fun GroupScreen(data: AppData, groupId: String, onBack: () -> Unit, onNewBill: (
                             )
                         }
                         Text(pesos(h.amount), fontWeight = FontWeight.SemiBold, color = color)
-                        Text("  ›", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("  ›", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.clearAndSetSemantics { })
                     }
                 }
+            }
+        }
+        if (history.size > shown) {
+            OutlinedButton(onClick = { shown += HISTORY_PAGE }, modifier = Modifier.fillMaxWidth()) {
+                Text(tr("Ver más (${history.size - shown})", "See more (${history.size - shown})"))
             }
         }
     }
@@ -474,14 +493,14 @@ fun GroupScreen(data: AppData, groupId: String, onBack: () -> Unit, onNewBill: (
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(value = typed, onValueChange = { typed = it.take(40) }, label = { Text(tr("Nombre nuevo", "New name")) }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     Text(
-                        if (clean != old && clean in taken) tr("Ya hay alguien con ese nombre en el grupo.", "Someone in the group already has that name.")
+                        if (clean != old && Names.taken(clean, taken - old)) tr("Ya hay alguien con ese nombre en el grupo.", "Someone in the group already has that name.")
                         else tr("Sus cuentas, pagos y saldo se conservan con el nombre nuevo.", "Their bills, payments and balance are kept under the new name."),
                         fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             },
             confirmButton = {
-                TextButton(enabled = clean.isNotEmpty() && clean != old && clean !in taken, onClick = {
+                TextButton(enabled = clean.isNotEmpty() && clean != old && !Names.taken(clean, taken - old), onClick = {
                     Store.renamePerson(group.id, old, clean)
                     if (person == old) person = clean
                     renaming = null
@@ -571,8 +590,25 @@ private fun remind(context: android.content.Context, data: AppData, group: Group
         }
     }
     val lines = Reminder.pending(events.sortedWith(compareBy({ it.first }, { it.second })).map { it.third }, tr("Saldo a favor", "Credit"))
-    val text = Reminder.text(debtor, owed, Ledger.suggestedPayee(balances, debtor), group.name, lines, data.payLines(), data.sendQr(), ::pesos, Lang.en)
-    sendMessage(context, text, tr("Cobrar a $debtor", "Remind $debtor"), data.sendQr())
+    // A quién le paga y cuánto: si le debe a varios, se reparte como en "Ya todos pagaron".
+    val split = Ledger.settleUp(balances).filter { it.from == debtor }.map { it.to to it.amount }
+    // Tus medios de pago solo van si la plata es para ti ("Yo soy X"); si no sabes quién eres, van como antes.
+    val mine = sendsMyPayment(data, group, split.map { it.first }.ifEmpty { listOfNotNull(Ledger.suggestedPayee(balances, debtor)) })
+    val payLines = if (mine) data.payLines() else emptyList()
+    val qr = mine && data.sendQr()
+    val text = Reminder.text(debtor, owed, Ledger.suggestedPayee(balances, debtor), group.name, lines, payLines, qr, ::pesos, Lang.en, split)
+    sendMessage(context, text, tr("Cobrar a $debtor", "Remind $debtor"), qr)
+}
+
+/**
+ * ¿Van tus medios de pago en el mensaje? Solo si quien recibe la plata eres tú. Si no elegiste "Yo soy X"
+ * (o no estás en el grupo), la app no sabe quién eres y los manda como siempre.
+ */
+fun sendsMyPayment(data: AppData, group: Group?, receivers: List<String>): Boolean {
+    val me = data.settings.me
+    if (me.isBlank()) return true
+    if (group != null && me !in group.members && receivers.none { it == me }) return true
+    return me in receivers
 }
 
 /** Préstamo nuevo, o editar un préstamo o pago ya anotado. */
@@ -703,7 +739,8 @@ private fun onBackSafe(onBack: () -> Unit) {
 private fun GroupDialog(group: Group?, onDismiss: () -> Unit, onDelete: (() -> Unit)? = null, onSave: (String, List<String>) -> Unit) {
     var name by remember { mutableStateOf(group?.name ?: "") }
     var members by remember { mutableStateOf(group?.members?.joinToString(", ") ?: "") }
-    val list = members.split(",", "\n").map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+    // "Ana" y "ana" (o "Ána") son la misma persona: se deja una sola.
+    val list = Names.distinct(members.split(",", "\n").map { it.trim() }.filter { it.isNotEmpty() })
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(if (group == null) tr("Nuevo grupo", "New group") else tr("Editar grupo", "Edit group")) },

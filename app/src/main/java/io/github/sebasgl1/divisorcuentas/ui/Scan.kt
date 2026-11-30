@@ -29,8 +29,9 @@ object Scanner {
             onError(tr("No se pudo abrir la foto.", "The photo could not be opened."))
             return
         }
-        TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
-            .process(image)
+        // El lector se libera al terminar (no queda ocupando memoria entre escaneos).
+        val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+        recognizer.process(image)
             .addOnSuccessListener { text ->
                 val lines = text.textBlocks.flatMap { block ->
                     block.lines.mapNotNull { line ->
@@ -40,5 +41,6 @@ object Scanner {
                 onResult(ReceiptParser.parse(lines))
             }
             .addOnFailureListener { onError(tr("No se pudo leer la cuenta. Intenta con más luz y la cuenta derecha.", "The bill could not be read. Try more light and a straight receipt.")) }
+            .addOnCompleteListener { recognizer.close() }
     }
 }

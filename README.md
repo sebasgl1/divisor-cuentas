@@ -13,6 +13,18 @@ App Android para dividir la cuenta entre amigos: foto a la cuenta, cada quien ma
 - Aviso al registrar un pago mayor a lo que la persona debe.
 - El guardado se hace en segundo plano: la pantalla ya no espera al teléfono en cada cambio.
 - En inglés los miles van con coma ($1,000).
+- Cobrar: si la persona le debe a varios, el mensaje dice cuánto a cada uno (antes decía que todo era para uno solo).
+- Tus medios de pago y tu QR solo van en el mensaje si la plata es para ti ("Yo soy X"). Si no has elegido quién eres, van como antes.
+- El lector entiende la cantidad en la línea de abajo ("CERVEZA CLUB" y luego "2 x 5.000   10.000") y "Cerveza x2".
+- Si el teléfono ya borró la foto de la cuenta, "Ver la foto" lo dice en vez de quedarse cargando.
+- Barra fija abajo en la cuenta con el total y los botones Guardar y WhatsApp/Compartir.
+- "Ana", "ana" y "Ána" son la misma persona (al crear grupos, agregar personas y cambiar nombres).
+- Barras del sistema de borde a borde con íconos del color correcto (`enableEdgeToEdge`).
+- TalkBack: nombres claros para quitar persona, editar producto, abrir cuentas y grupos. El calendario ya no deja elegir fechas futuras.
+- "Escríbenos" en la pantalla principal (cuadra.apps@gmail.com) y petición de calificación de Google Play después de 3 cuentas guardadas (máximo cada 60 días, nunca junto con un anuncio grande).
+- Historial del grupo por partes (30 y "Ver más"); el lector de texto se libera después de cada escaneo.
+- Paquete para Play reducido con R8 (`app/proguard-rules.pro`). Solo afecta al `.aab`: probarlo en la prueba interna de Play antes de publicar.
+- Material para la ficha de Play en `docs/play/`: icono 512, imagen destacada 1024 × 500 y textos en español e inglés.
 
 ## Versión 0.6
 - Cambiar el nombre de una persona sin perder su historial: toca su nombre en los saldos y "Cambiar nombre". Si al editar el grupo sale un nombre y entra otro, la app pregunta si es la misma persona.
@@ -54,16 +66,17 @@ App Android para dividir la cuenta entre amigos: foto a la cuenta, cada quien ma
   "sin anuncios por 24 horas" a cambio de un video; aviso de consentimiento de Google (UMP). Nada de anuncios al abrir la app.
 
 ## Pruebas de la lógica
-`coretest/Main.kt` prueba la división, el lector de cuentas, los saldos con abonos y préstamos y las partes desiguales, las reglas de anuncios, el mensaje de cobro y los medios de pago (66 casos, incluida una factura real con impoconsumo aparte).
+`coretest/Main.kt` prueba la división, nombres repetidos, cobro a varias personas, el lector de cuentas, los saldos con abonos y préstamos y las partes desiguales, las reglas de anuncios, el mensaje de cobro y los medios de pago (66 casos, incluida una factura real con impoconsumo aparte).
 
 ## Cómo obtener el APK
 Cada push a `main` compila la app en GitHub Actions y la publica como versión descargable.
 Enlace directo a la última versión: https://github.com/sebasgl1/divisor-cuentas/releases/latest/download/divisor-cuentas.apk
 
 ## Publicar en Google Play
-- Política de privacidad: `docs/privacidad.html`, publicada con GitHub Pages (carpeta `/docs` de `main`) en https://sebasgl1.github.io/divisor-cuentas/privacidad.html
+- Sitio público de Cuadra Apps: repo `sebasgl1/sebasgl1.github.io` (GitHub Pages). Ahí vive la política publicada, https://sebasgl1.github.io/divisor-cuentas/privacidad.html. `docs/privacidad.html` de este repo es la fuente: al cambiarla, copiarla al sitio.
 - Paquete firmado: el flujo de GitHub genera `divisor-cuentas.aab` cuando el repositorio tiene los secretos `KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS` y `KEY_PASSWORD` (llave de subida). Sin ellos solo se genera el APK de prueba.
-- `app-ads.txt`: se crea en `docs/app-ads.txt` cuando exista la cuenta de AdMob (necesita el código de editor `pub-…`).
+- `app-ads.txt`: va en la raíz del sitio (https://sebasgl1.github.io/app-ads.txt, repo `sebasgl1.github.io`) cuando exista la cuenta de AdMob (necesita el código de editor `pub-…`). En la ficha de Play, el sitio web del desarrollador debe ser https://sebasgl1.github.io.
+- Ficha: `docs/play/ficha.md`.
 - Formulario de seguridad de datos de Play: la app no recoge datos; AdMob recoge identificador de publicidad, datos del dispositivo e interacción con anuncios.
 
 ## Pendiente

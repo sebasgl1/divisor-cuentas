@@ -210,4 +210,22 @@ fun main() {
     check(PayFormat.line(PayFormat.ACCOUNT, "Bancolombia", "Ahorros", "123", "Ana", en = true) == "Bancolombia · Savings account · 123 · account holder: Ana", "medio de pago en inglés")
     val pe = ReceiptParser.parseRows(listOf("BURGER 30.000", "PIZZA 40.000", "TIP TOP SANDWICH 20.000", "SUBTOTAL 90.000", "TIP 9.000", "TOTAL 99.000"))
     check(pe.items.size == 3 && pe.tip == 9000L && pe.total == 99000L, "cuenta con palabras en inglés (tip)")
+
+    // ---- Cobro cuando le debe a varias personas ----
+    val reparto = Ledger.settleUp(mapOf("Adri" to -30000L, "Sebas" to 20000L, "Juan" to 10000L)).filter { it.from == "Adri" }.map { it.to to it.amount }
+    val varios = Reminder.text("Adri", 30000, "Sebas", "G", emptyList(), emptyList(), false, { "$" + it }, split = reparto)
+    check(!varios.contains("para Sebas"), "si le debe a varios no dice que todo es para uno")
+    check(varios.contains("• $20000 a Sebas") && varios.contains("• $10000 a Juan"), "dice cuánto le paga a cada uno")
+    val uno = Reminder.text("Adri", 5000, null, "G", emptyList(), emptyList(), false, { "$" + it }, split = listOf("Juan" to 5000L))
+    check(uno.contains("para Juan"), "si le debe a uno solo lo nombra")
+
+    // ---- Cantidad en la línea de abajo y "x2" al final ----
+    val abajo = ReceiptParser.parseRows(listOf("RESTAURANTE LA 70", "CERVEZA CLUB", "2 x 5.000 10.000", "PICADA MIXTA 45.000", "TOTAL 55.000"))
+    check(abajo.items.size == 2 && abajo.items[0].name == "Cerveza Club" && abajo.items[0].quantity == 2 && abajo.items[0].price == 10000L, "producto con cantidad y precio en la línea de abajo")
+    val alFinal = ReceiptParser.parseRows(listOf("Cerveza x2 10.000", "TOTAL 10.000"))
+    check(alFinal.items.single().let { it.name == "Cerveza" && it.quantity == 2 }, "cantidad al final del nombre (x2)")
+
+    // ---- Nombres repetidos ----
+    check(Names.same("Ana", " ána "), "Ana y ána son la misma persona")
+    check(Names.distinct(listOf("Ana", "Juan", "ana", "José", "Jose")) == listOf("Ana", "Juan", "José"), "quita nombres repetidos sin importar mayúsculas ni tildes")
 }

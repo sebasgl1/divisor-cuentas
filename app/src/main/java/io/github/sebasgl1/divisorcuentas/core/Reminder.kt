@@ -33,19 +33,27 @@ object Reminder {
         withQr: Boolean,
         money: (Long) -> String,
         en: Boolean = false,
+        split: List<Pair<String, Long>> = emptyList(), // a quién le paga y cuánto, si le debe a varios
     ): String = buildString {
+        // Si le debe a varias personas, no se nombra a una sola: abajo va cuánto a cada una.
+        val one = if (split.size > 1) null else split.firstOrNull()?.first ?: payee
         if (en) {
             append("Hi $debtor 👋 ")
-            append(if (payee != null) "You still owe ${money(owed)} to $payee" else "You still owe ${money(owed)}")
+            append(if (one != null) "You still owe ${money(owed)} to $one" else "You still owe ${money(owed)}")
             appendLine(" from the $group bills:")
         } else {
             append("Hola $debtor 👋 ")
-            append(if (payee != null) "Te quedan pendientes ${money(owed)} para $payee" else "Te quedan pendientes ${money(owed)}")
+            append(if (one != null) "Te quedan pendientes ${money(owed)} para $one" else "Te quedan pendientes ${money(owed)}")
             appendLine(" de las cuentas de $group:")
         }
         lines.forEach { e ->
             val date = if (e.date.isNotBlank()) " (${e.date})" else ""
             appendLine(if (e.delta < 0) "• ${e.label}$date: ${money(-e.delta)}" else "• ${e.label}$date: −${money(e.delta)}")
+        }
+        if (split.size > 1) {
+            appendLine()
+            appendLine(if (en) "Who to pay:" else "A quién pagarle:")
+            split.forEach { (to, amount) -> appendLine(if (en) "• ${money(amount)} to $to" else "• ${money(amount)} a $to") }
         }
         appendPayment(payLines, withQr, en)
         appendLine()

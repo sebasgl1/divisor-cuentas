@@ -4,6 +4,7 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -32,6 +33,9 @@ import io.github.sebasgl1.divisorcuentas.ui.HomeScreen
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
+        // Android 15+ dibuja la app de borde a borde: así los íconos de las barras del sistema
+        // (hora, batería, botones de navegación) toman el color correcto en modo claro y oscuro.
+        enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         Store.init(applicationContext)
         setContent { DivisorTheme { App() } }

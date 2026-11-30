@@ -46,16 +46,23 @@ import kotlinx.coroutines.withContext
 @Composable
 fun PhotoViewer(uri: Uri, version: Int, onClose: () -> Unit) {
     val context = LocalContext.current
-    val bitmap by produceState<Bitmap?>(null, uri, version) {
-        value = withContext(Dispatchers.IO) { decode(context, uri) }
+    // null = cargando; Result vacío = la foto ya no existe (el teléfono la borró o se reemplazó).
+    val loaded by produceState<Result<Bitmap>?>(null, uri, version) {
+        value = withContext(Dispatchers.IO) { decode(context, uri)?.let { Result.success(it) } ?: Result.failure(Exception()) }
     }
+    val bitmap = loaded?.getOrNull()
     var scale by remember { mutableFloatStateOf(1f) }
     var offset by remember { mutableStateOf(Offset.Zero) }
 
     Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Box(Modifier.fillMaxSize().background(Color.Black).systemBarsPadding()) {
             val b = bitmap
-            if (b == null) {
+            if (loaded?.isFailure == true) {
+                Text(
+                    tr("Ya no encuentro esta foto en el teléfono. Los productos de la cuenta siguen guardados.", "I can no longer find this photo on the phone. The products of the bill are still saved."),
+                    color = Color.White, modifier = Modifier.align(Alignment.Center).padding(24.dp),
+                )
+            } else if (b == null) {
                 CircularProgressIndicator(Modifier.align(Alignment.Center))
             } else {
                 Image(
