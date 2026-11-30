@@ -10,9 +10,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 
-val Green = Color(0xFF0F8A5F)
+val Green = Color(0xFF0A7550)
 val GreenLight = Color(0xFF4FD1A0)
-val Coral = Color(0xFFE5533A)
+val Coral = Color(0xFFB83A26)
 val CoralLight = Color(0xFFFF8A73)
 
 private val Light = lightColorScheme(

@@ -2,6 +2,18 @@
 
 App Android para dividir la cuenta entre amigos: foto a la cuenta, cada quien marca lo suyo, propina ajustable y resumen para WhatsApp. Lleva los saldos por grupo. Todo funciona en el teléfono, sin cuentas ni servidor.
 
+## Versión 0.7
+- Hecha para Android 16 (targetSdk 36), como exige Google Play a las apps nuevas desde el 31 de agosto de 2026. Herramientas: AGP 8.11.1 y Gradle 8.13.
+- Política de privacidad con correo de contacto: cuadra.apps@gmail.com.
+- El banner se quita mientras el teclado está abierto (no queda pegado al campo donde se escribe).
+- El anuncio grande después de compartir solo sale si la persona estuvo fuera al menos 8 segundos (si cancela enseguida, no sale).
+- Más contraste en modo claro: verde y rojo más oscuros para que los saldos se lean bien (norma de accesibilidad 4,5:1).
+- "Enviar mensajes por": directo por WhatsApp o elegir la app cada vez (WhatsApp Business, Telegram, SMS…). Se elige en la cuenta o en la pantalla principal y vale también para Cobrar.
+- Opción "Incluir lo que pidió cada uno" en el mensaje de la cuenta.
+- Aviso al registrar un pago mayor a lo que la persona debe.
+- El guardado se hace en segundo plano: la pantalla ya no espera al teléfono en cada cambio.
+- En inglés los miles van con coma ($1,000).
+
 ## Versión 0.6
 - Cambiar el nombre de una persona sin perder su historial: toca su nombre en los saldos y "Cambiar nombre". Si al editar el grupo sale un nombre y entra otro, la app pregunta si es la misma persona.
 - "Yo soy X" en la pantalla principal: cuánto te deben y cuánto debes sumando todos los grupos.
@@ -59,4 +71,4 @@ Enlace directo a la última versión: https://github.com/sebasgl1/divisor-cuenta
 - Cambiar los IDs de prueba por los de la cuenta de AdMob al pasar a producción (durante la prueba cerrada se quedan los de prueba).
 - Compra única para quitar anuncios.
 - `app-ads.txt` con el código de editor de AdMob.
-- La app trabaja en pesos sin decimales también en inglés.
+- La app trabaja en pesos sin decimales también en inglés (con coma de miles).

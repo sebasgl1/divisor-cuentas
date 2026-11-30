@@ -44,7 +44,10 @@ object Ads {
     private var consent: ConsentInformation? = null
     private var rewarded: RewardedAd? = null
     private var interstitial: InterstitialAd? = null
-    private var interstitialQueued = false
+    private var sharedAt = 0L   // cuándo se salió a compartir (0 = no hay anuncio pendiente)
+
+    /** Si vuelve antes de esto, lo más probable es que cancelara sin mandar nada: no se muestra el anuncio. */
+    private const val MIN_AWAY_MS = 8_000L
 
     /** Pide el consentimiento si hace falta (Europa, etc.) y arranca los anuncios. */
     fun start(activity: Activity) {
@@ -143,12 +146,16 @@ object Ads {
         ad.show(activity)
     }
 
-    /** Después de compartir: se muestra cuando la persona vuelve de WhatsApp, no encima. */
-    fun queueAfterShare() { interstitialQueued = true }
+    /**
+     * Después de compartir: se muestra cuando la persona vuelve de WhatsApp, no encima.
+     * Android no avisa si el mensaje se mandó; si vuelve enseguida (canceló), no sale el anuncio.
+     */
+    fun queueAfterShare() { sharedAt = System.currentTimeMillis() }
 
     fun onResume(activity: Activity) {
-        if (!interstitialQueued) return
-        interstitialQueued = false
-        afterFinish(activity)
+        val at = sharedAt
+        if (at == 0L) return
+        sharedAt = 0L
+        if (System.currentTimeMillis() - at >= MIN_AWAY_MS) afterFinish(activity)
     }
 }

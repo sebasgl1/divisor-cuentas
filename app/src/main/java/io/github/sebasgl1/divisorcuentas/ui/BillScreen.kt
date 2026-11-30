@@ -83,6 +83,7 @@ import androidx.compose.ui.text.input.OffsetMapping
 import androidx.compose.ui.text.input.TransformedText
 import androidx.compose.ui.text.input.VisualTransformation
 import io.github.sebasgl1.divisorcuentas.data.payLines
+import io.github.sebasgl1.divisorcuentas.data.SHARE_WHATSAPP
 import io.github.sebasgl1.divisorcuentas.data.sendQr
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
@@ -157,7 +158,7 @@ class Draft(groupId: String?, title: String, people: List<String>, val editingId
 
         /** Recupera la cuenta que se estaba armando cuando la app se cerró. */
         fun restore(saved: SavedDraft): Draft {
-            val draft = Draft(saved.groupId, saved.title, saved.detail.people.ifEmpty { listOf("Yo") }, editingId = saved.editingId)
+            val draft = Draft(saved.groupId, saved.title, saved.detail.people.ifEmpty { listOf(tr("Yo", "Me")) }, editingId = saved.editingId)
             draft.load(saved.detail)
             if (saved.date.isNotBlank()) draft.date = saved.date
             draft.payer = saved.payer.takeIf { it in draft.people } ?: draft.people.firstOrNull() ?: ""
@@ -427,7 +428,7 @@ fun BillScreen(draft: Draft, data: AppData, onBack: () -> Unit, onSaved: (String
 
         Label(tr("Redondear lo que paga cada uno", "Round what each person pays"))
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf(0L to tr("Exacto", "Exact"), 100L to tr("A $100", "To $100"), 1000L to tr("A $1.000", "To $1.000")).forEach { (v, l) ->
+            listOf(0L to tr("Exacto", "Exact"), 100L to tr("A $100", "To $100"), 1000L to tr("A $1.000", "To $1,000")).forEach { (v, l) ->
                 FilterChip(selected = draft.roundTo == v, onClick = { draft.roundTo = v }, label = { Text(l) })
             }
         }
@@ -468,11 +469,23 @@ fun BillScreen(draft: Draft, data: AppData, onBack: () -> Unit, onSaved: (String
         Label(tr("Cobrar con", "Collect with"))
         PayChips(data)
 
+        Label(tr("Mensaje", "Message"))
+        FilterChip(
+            selected = data.settings.shareDetail, onClick = { Store.setShareDetail(!data.settings.shareDetail) },
+            label = { Text(tr("Incluir lo que pidió cada uno", "Include what each person ordered")) },
+        )
+        ShareViaChips(data)
+
         Button(
             onClick = { share(context, draft, result, data); Ads.queueAfterShare() },
             enabled = draft.items.isNotEmpty() && result.unassigned.isEmpty(),
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-        ) { Text(tr("Compartir por WhatsApp", "Share on WhatsApp"), fontWeight = FontWeight.Bold) }
+        ) {
+            Text(
+                if (data.settings.shareVia == SHARE_WHATSAPP) tr("Compartir por WhatsApp", "Share on WhatsApp") else tr("Compartir", "Share"),
+                fontWeight = FontWeight.Bold,
+            )
+        }
         OutlinedButton(
             onClick = { startSave() },
             enabled = draft.items.isNotEmpty(),
@@ -635,7 +648,16 @@ private fun share(context: android.content.Context, draft: Draft, r: SplitResult
         if (r.tip > 0) append(tr(" (incluye propina ${pesos(r.tip)})", " (includes tip ${pesos(r.tip)})"))
         appendLine()
         appendLine()
-        r.shares.forEach { s -> appendLine("${s.name}: ${pesos(s.total)}") }
+        r.shares.forEach { s ->
+            appendLine("${s.name}: ${pesos(s.total)}")
+            // Opcional: lo que pidió cada uno, para que cada quien pueda revisar su parte.
+            if (data.settings.shareDetail) {
+                s.lines.forEach { (name, part) -> appendLine("   · $name ${pesos(part)}") }
+                if (s.tip > 0) appendLine(tr("   · propina ${pesos(s.tip)}", "   · tip ${pesos(s.tip)}"))
+                if (s.taxes > 0) appendLine(tr("   · impuestos ${pesos(s.taxes)}", "   · taxes ${pesos(s.taxes)}"))
+                if (s.discount > 0) appendLine(tr("   · descuento −${pesos(s.discount)}", "   · discount −${pesos(s.discount)}"))
+            }
+        }
         appendLine()
         append(tr("Pagó ${draft.payer}.", "Paid by ${draft.payer}."))
         appendLine()
@@ -695,16 +717,17 @@ fun Label(text: String) {
 fun showDate(iso: String, withYear: Boolean = false): String =
     runCatching { LocalDate.parse(iso).format(DateTimeFormatter.ofPattern(if (withYear) "d MMM yyyy" else "d MMM", Lang.locale)) }.getOrDefault(iso)
 
-/** Muestra los puntos de miles mientras se escribe: 125000 se ve como 125.000. */
+/** Muestra los miles mientras se escribe: 125000 se ve como 125.000 (125,000 en inglés). */
 private object Thousands : VisualTransformation {
     override fun filter(text: AnnotatedString): TransformedText {
         val raw = text.text
         val n = raw.length
         // Hay un punto antes del dígito i cuando lo que queda a la derecha es múltiplo de 3.
         fun dotsUpTo(offset: Int): Int = (1..minOf(offset, n - 1)).count { (n - it) % 3 == 0 }
+        val sep = if (Lang.en) ',' else '.'
         val shown = buildString {
             raw.forEachIndexed { i, c ->
-                if (i > 0 && (n - i) % 3 == 0) append('.')
+                if (i > 0 && (n - i) % 3 == 0) append(sep)
                 append(c)
             }
         }

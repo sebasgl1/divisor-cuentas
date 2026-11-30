@@ -51,13 +51,18 @@ import io.github.sebasgl1.divisorcuentas.core.PayFormat
 import io.github.sebasgl1.divisorcuentas.data.AppData
 import io.github.sebasgl1.divisorcuentas.data.PayMethod
 import io.github.sebasgl1.divisorcuentas.data.QR_ID
+import io.github.sebasgl1.divisorcuentas.data.SHARE_CHOOSE
+import io.github.sebasgl1.divisorcuentas.data.SHARE_WHATSAPP
 import io.github.sebasgl1.divisorcuentas.data.Store
 import io.github.sebasgl1.divisorcuentas.data.selectedPay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.util.UUID
 
-/** Manda el texto por WhatsApp (o el menú de compartir si no está), con el código QR si se pide. */
+/**
+ * Manda el texto por WhatsApp (o el menú de compartir si no está o si la persona prefiere elegir la app),
+ * con el código QR si se pide.
+ */
 fun sendMessage(context: Context, text: String, title: String, withQr: Boolean) {
     val send = Intent(Intent.ACTION_SEND).apply {
         putExtra(Intent.EXTRA_TEXT, text)
@@ -69,10 +74,23 @@ fun sendMessage(context: Context, text: String, title: String, withQr: Boolean) 
             type = "text/plain"
         }
     }
+    val chooser = Intent.createChooser(send, title)
+    if (Store.data.value.settings.shareVia != SHARE_WHATSAPP) { context.startActivity(chooser); return }
     try {
         context.startActivity(Intent(send).setPackage("com.whatsapp"))
     } catch (e: ActivityNotFoundException) {
-        context.startActivity(Intent.createChooser(send, title))
+        context.startActivity(chooser)
+    }
+}
+
+/** Mandar los mensajes directo por WhatsApp o elegir la app cada vez (WhatsApp Business, Telegram, SMS…). Se recuerda. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun ShareViaChips(data: AppData) {
+    val via = data.settings.shareVia
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        FilterChip(selected = via == SHARE_WHATSAPP, onClick = { Store.setShareVia(SHARE_WHATSAPP) }, label = { Text("WhatsApp") })
+        FilterChip(selected = via != SHARE_WHATSAPP, onClick = { Store.setShareVia(SHARE_CHOOSE) }, label = { Text(tr("Elegir app cada vez", "Choose app each time")) })
     }
 }
 
@@ -114,6 +132,9 @@ fun PaySection(data: AppData) {
         }
     }
     if (qrError) Text(tr("No pude guardar esa imagen. Prueba con otra.", "I could not save that image. Try another one."), fontSize = 13.sp, color = MaterialTheme.colorScheme.error)
+
+    Label(tr("Enviar mensajes por", "Send messages with"))
+    ShareViaChips(data)
 
     editing?.let { m ->
         PayMethodDialog(m, onDismiss = { editing = null }, onDelete = if (m.id.isNotEmpty()) ({ Store.deletePayMethod(m.id); editing = null }) else null) {

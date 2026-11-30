@@ -116,7 +116,12 @@ data class Settings(
     val noAdsUntil: Long = 0,       // "sin anuncios por 24 horas" hasta este momento (ms)
     val me: String = "",            // "Yo soy X": nombre de quien usa la app, para ver sus totales
     val lang: String = "",          // "es", "en" o "" (idioma del teléfono)
+    val shareVia: String = SHARE_WHATSAPP, // mandar mensajes directo por WhatsApp o elegir la app cada vez
+    val shareDetail: Boolean = false, // al compartir la cuenta, incluir lo que pidió cada uno
 )
+
+const val SHARE_WHATSAPP = "whatsapp"
+const val SHARE_CHOOSE = "elegir"
 
 @Serializable
 data class AppData(
@@ -151,7 +156,8 @@ fun AppData.payLines(): List<String> {
 fun AppData.sendQr(): Boolean = settings.hasQr && QR_ID in selectedPay()
 
 private val colombia = Locale("es", "CO")
-fun pesos(n: Long): String = "$" + NumberFormat.getIntegerInstance(colombia).format(n)
+/** Pesos sin decimales: $125.000 en español y $125,000 en inglés. */
+fun pesos(n: Long): String = "$" + NumberFormat.getIntegerInstance(if (Lang.en) Locale.US else colombia).format(n)
 
 object Store {
     const val FREE_SCANS_PER_DAY = 1
@@ -210,24 +216,40 @@ object Store {
         if (_data.value.settings.firstUse == 0L) update { d -> d.copy(settings = d.settings.copy(firstUse = System.currentTimeMillis())) }
     }
 
+    // Escritura en el teléfono en segundo plano: la pantalla no espera al disco. Si llegan varios cambios
+    // seguidos, solo se escribe el último (cada escritura lleva todo).
+    private val writer = java.util.concurrent.Executors.newSingleThreadExecutor()
+    private val pendingWrite = java.util.concurrent.atomic.AtomicReference<AppData?>(null)
+
     @Synchronized
     private fun update(transform: (AppData) -> AppData) {
         val next = transform(_data.value)
         if (next == _data.value) return
         _data.value = next
+        if (file == null) return
+        if (pendingWrite.getAndSet(next) == null) writer.execute { flush() }
+    }
+
+    /** Guardado seguro: se escribe completo en un archivo aparte y solo entonces reemplaza al bueno. */
+    private fun flush() {
+        val snapshot = pendingWrite.getAndSet(null) ?: return
         val f = file ?: return
-        // Guardado seguro: se escribe completo en un archivo aparte y solo entonces reemplaza al bueno.
         // Si la app se cierra a la mitad, el archivo anterior queda intacto.
         try {
             val tmp = File(f.parentFile, f.name + ".tmp")
             java.io.FileOutputStream(tmp).use { out ->
-                out.write(json.encodeToString(AppData.serializer(), next).toByteArray())
+                out.write(json.encodeToString(AppData.serializer(), snapshot).toByteArray())
                 out.fd.sync()
             }
             if (!tmp.renameTo(f)) { tmp.copyTo(f, overwrite = true); tmp.delete() }
         } catch (e: Exception) {
             _notice.value = tr("No pude guardar los cambios en el teléfono. Revisa si queda espacio libre.", "I could not save the changes on the phone. Check if there is free space.")
         }
+    }
+
+    /** Espera a que termine lo que falta por escribir (antes de copiar el archivo). */
+    private fun awaitWrites() {
+        try { writer.submit { }.get(5, java.util.concurrent.TimeUnit.SECONDS) } catch (e: Exception) { }
     }
 
     fun saveDraft(draft: SavedDraft) = update { it.copy(draft = draft) }
@@ -314,6 +336,10 @@ object Store {
         )
     }
 
+    fun setShareVia(via: String) = update { d -> d.copy(settings = d.settings.copy(shareVia = via)) }
+
+    fun setShareDetail(on: Boolean) = update { d -> d.copy(settings = d.settings.copy(shareDetail = on)) }
+
     fun setMe(name: String) = update { d -> d.copy(settings = d.settings.copy(me = name)) }
 
     fun setLang(code: String) {
@@ -337,6 +363,7 @@ object Store {
      * Los contadores de anuncios y escaneos, y el código QR, siguen siendo los de este teléfono.
      */
     fun importData(backup: AppData) {
+        awaitWrites()
         try { file?.copyTo(File(dir, "divisor.antes-de-importar.json"), overwrite = true) } catch (e: Exception) { }
         update { d ->
             val s = d.settings

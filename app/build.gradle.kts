@@ -7,14 +7,14 @@ plugins {
 
 android {
     namespace = "io.github.sebasgl1.divisorcuentas"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "io.github.sebasgl1.divisorcuentas"
         minSdk = 26
-        targetSdk = 35
-        versionCode = 8
-        versionName = "0.6.0"
+        targetSdk = 36
+        versionCode = 9
+        versionName = "0.7.0"
     }
 
     // Firma para Google Play: solo cuando GitHub Actions trae la llave (secretos del repositorio).

@@ -677,7 +677,15 @@ private fun PaymentDialog(from: String, balances: Map<String, Long>, onDismiss: 
                 }
                 MoneyField(
                     tr("Cuánto pagó", "How much they paid"), amount,
-                    supporting = if (amount in 1 until suggested) tr("Abono parcial: le quedan ${pesos(debt - amount)}", "Partial payment: ${pesos(debt - amount)} still owed") else null,
+                    supporting = when {
+                        amount in 1 until suggested -> tr("Abono parcial: le quedan ${pesos(debt - amount)}", "Partial payment: ${pesos(debt - amount)} still owed")
+                        // Pagar de más invierte la deuda: se avisa para que no pase por un error al escribir.
+                        amount > debt && debt > 0 -> tr(
+                            "Es ${pesos(amount - debt)} más de lo que debe: $from quedaría con ${pesos(amount - debt)} a favor. Revisa el valor.",
+                            "That is ${pesos(amount - debt)} more than they owe: $from would end up ${pesos(amount - debt)} in credit. Check the amount.",
+                        )
+                        else -> null
+                    },
                 ) { amount = it }
             }
         },
